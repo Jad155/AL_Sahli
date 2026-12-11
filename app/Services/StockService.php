@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Services;
+
+use App\Contracts\Repositories\ProductRepositoryInterface;
+use App\Contracts\Repositories\StockMovementRepositoryInterface;
+use App\DTOs\StockChangeData;
+use App\Models\StockMovement;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * الطريقة الوحيدة المعتمدة لتغيير المخزون (يدوي، فواتير، ولاحقاً الذكاء الاصطناعي).
+ */
+class StockService
+{
+    public function __construct(
+        private readonly ProductRepositoryInterface $products,
+        private readonly StockMovementRepositoryInterface $movements,
+        private readonly ConnectionInterface $db,
+    ) {}
+
+    public function apply(StockChangeData $data): StockMovement
+    {
+        return $this->db->transaction(function () use ($data) {
+            $product = $this->products->findForUpdate($data->productId);
+
+            if ($product->stock_quantity + $data->quantity < 0) {
+                throw ValidationException::withMessages([
+                    'quantity' => "المخزون غير كافٍ للمنتج «{$product->name}» (المتاح: {$product->stock_quantity}).",
+                ]);
+            }
+
+            $this->products->changeStock($product, $data->quantity);
+
+            return $this->movements->create([
+                'product_id' => $product->id,
+                'user_id' => $data->userId,
+                'invoice_id' => $data->invoiceId,
+                'quantity' => $data->quantity,
+                'type' => $data->type,
+                'source' => $data->source,
+                'note' => $data->note,
+            ]);
+        });
+    }
+
+    public function history(?int $productId, int $perPage): LengthAwarePaginator
+    {
+        return $this->movements->paginate($productId, $perPage);
+    }
+}

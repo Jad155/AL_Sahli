@@ -1,0 +1,31 @@
+<?php
+
+namespace App\Contracts\Repositories;
+
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+
+interface InvoiceRepositoryInterface
+{
+    public function paginate(array $filters, int $perPage): LengthAwarePaginator;
+
+    public function create(array $attributes): Invoice;
+
+    public function update(Invoice $invoice, array $attributes): Invoice;
+
+    public function lockForUpdate(int $invoiceId): Invoice;
+
+    public function createItem(Invoice $invoice, array $attributes): InvoiceItem;
+
+    public function findItemByProduct(Invoice $invoice, int $productId): ?InvoiceItem;
+
+    public function updateItem(InvoiceItem $item, array $attributes): InvoiceItem;
+
+    public function deleteItem(InvoiceItem $item): void;
+
+    public function loadDetails(Invoice $invoice): Invoice;
+
+    /** يحدّث سعر صرف كل المسودات (الفواتير النهائية تحتفظ بسعرها). يرجع عدد المسودات */
+    public function syncDraftExchangeRate(float $rate): int;
+}
