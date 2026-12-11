@@ -1,0 +1,25 @@
+#!/bin/sh
+set -e
+cd /var/www/html
+
+# Apache listens on the port the platform gives us (Railway/Render set $PORT)
+PORT="${PORT:-8080}"
+sed -ri "s/^Listen .*/Listen ${PORT}/" /etc/apache2/ports.conf
+sed -ri "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:${PORT}>/" /etc/apache2/sites-available/000-default.conf
+
+# Laravel boot
+php artisan storage:link --force || true
+php artisan config:clear
+php artisan migrate --force
+
+# Seed only when you ask for it (set RUN_SEED=true once, then delete it)
+if [ "${RUN_SEED}" = "true" ]; then
+  php artisan db:seed --force || echo "db:seed failed (probably already seeded) - continuing"
+fi
+
+php artisan config:cache
+php artisan route:cache || true
+php artisan view:cache || true
+
+chown -R www-data:www-data storage bootstrap/cache
+exec apache2-foreground

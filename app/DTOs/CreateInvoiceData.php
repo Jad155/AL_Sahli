@@ -3,7 +3,7 @@
 namespace App\DTOs;
 
 use App\Enums\Currency;
-use App\Enums\SaleType;
+use App\Enums\PriceTier;
 
 final readonly class CreateInvoiceData
 {
@@ -11,7 +11,7 @@ final readonly class CreateInvoiceData
     public function __construct(
         public ?int $customerId,
         public int $sellerId,
-        public SaleType $saleType,
+        public ?PriceTier $priceTier, // null = حسب دور الزبون (أو عموم بدون زبون)
         public Currency $currency,
         public ?string $notes,
         public array $items,

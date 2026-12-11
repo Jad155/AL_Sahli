@@ -94,10 +94,19 @@ class ReturnService
                 ? 0.0
                 : max(0.0, round((float) $invoice->adjusted_total_usd - (float) $invoice->paid_usd, 4));
 
-            $creditApplied = round(min($total, $due), 4);
+            // مؤجل: العنصر بيرجع عالمخزون هلق والحساب بيصير لما تطلع الفاتورة الجديدة
+            $deferred = $data->settlement === ReturnSettlement::Deferred;
+
+            if (! $deferred && $invoice->returns()->where('deferred', true)->exists()) {
+                throw ValidationException::withMessages([
+                    'settlement' => 'في عناصر مرتجعة مؤجلة على هي الفاتورة: كمّل بـ settlement=deferred وبعدين طلّع الفاتورة الجديدة.',
+                ]);
+            }
+
+            $creditApplied = $deferred ? 0.0 : round(min($total, $due), 4);
             $remainder = round($total - $creditApplied, 4);
 
-            if ($remainder <= PaymentStatus::TOLERANCE) {
+            if ($remainder <= PaymentStatus::TOLERANCE || $deferred) {
                 $remainder = 0.0;
             }
 
@@ -141,6 +150,7 @@ class ReturnService
                 'refund_method' => $refundMethod,
                 'reason' => $data->reason,
                 'window_overridden' => $overridden,
+                'deferred' => $deferred,
                 'returned_at' => now(),
             ]);
 
@@ -300,6 +310,12 @@ class ReturnService
 
     private function assertFinal(Invoice $invoice): void
     {
+        if ($invoice->status === InvoiceStatus::Replaced) {
+            throw ValidationException::withMessages([
+                'invoice' => 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، رجّع من الفاتورة الجديدة.',
+            ]);
+        }
+
         if ($invoice->status !== InvoiceStatus::Final) {
             throw ValidationException::withMessages([
                 'invoice' => 'يمكن إرجاع أصناف من الفواتير النهائية فقط.',

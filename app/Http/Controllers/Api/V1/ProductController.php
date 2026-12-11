@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\IdentifyProductRequest;
 use App\Http\Requests\SaveProductRequest;
@@ -24,16 +25,19 @@ class ProductController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        return ProductResource::collection($this->service->list(
-            $request->query('search'),
-            $request->boolean('low_stock'),
-            $this->perPage($request),
-        ));
+        return ProductResource::collection($this->service->list([
+            'search' => $request->query('search'),
+            'category_id' => $request->query('category_id'),
+            'manufacturer' => $request->query('manufacturer'),
+            'low_stock' => $request->boolean('low_stock'),
+            // الوركر بيشوف المنتجات الفعّالة بس
+            'active_only' => $request->user()->role === UserRole::Worker || $request->boolean('active_only'),
+        ], $this->perPage($request)));
     }
 
     public function show(Product $product): ProductResource
     {
-        return ProductResource::make($product);
+        return ProductResource::make($this->service->show($product));
     }
 
     public function byBarcode(string $barcode): ProductResource

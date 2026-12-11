@@ -9,15 +9,27 @@ use Illuminate\Support\Collection;
 
 class EloquentProductRepository implements ProductRepositoryInterface
 {
-    public function paginate(?string $search, bool $lowStockOnly, int $perPage): LengthAwarePaginator
+    public function paginate(array $filters, int $perPage): LengthAwarePaginator
     {
         return Product::query()
-            ->when($search, fn ($q, $term) => $q->where(
-                fn ($q) => $q->where('name', 'like', "%{$term}%")->orWhere('barcode', 'like', "%{$term}%")
+            ->with('category.parent')
+            ->when($filters['search'] ?? null, fn ($q, $term) => $q->where(
+                fn ($q) => $q->where('name', 'like', "%{$term}%")
+                    ->orWhere('product_code', 'like', "%{$term}%")
+                    ->orWhere('barcode', 'like', "%{$term}%")
+                    ->orWhere('manufacturer', 'like', "%{$term}%")
             ))
-            ->when($lowStockOnly, fn ($q) => $q->whereColumn('stock_quantity', '<=', 'min_stock_alert'))
+            ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereIn('category_id', $ids))
+            ->when($filters['manufacturer'] ?? null, fn ($q, $v) => $q->where('manufacturer', 'like', "%{$v}%"))
+            ->when($filters['low_stock'] ?? false, fn ($q) => $q->whereColumn('stock_quantity', '<=', 'min_stock_alert'))
+            ->when($filters['active_only'] ?? false, fn ($q) => $q->where('is_active', true))
             ->orderBy('name')
             ->paginate($perPage);
+    }
+
+    public function findByCode(string $code): ?Product
+    {
+        return Product::query()->where('product_code', $code)->first();
     }
 
     public function find(int $id): Product
@@ -93,7 +105,14 @@ class EloquentProductRepository implements ProductRepositoryInterface
 
     public function create(array $attributes): Product
     {
-        return Product::create($attributes);
+        $product = Product::create($attributes);
+
+        // رمز تلقائي إذا ما انبعت رمز
+        if (blank($product->product_code)) {
+            $product->update(['product_code' => sprintf('P-%05d', $product->id)]);
+        }
+
+        return $product;
     }
 
     public function update(Product $product, array $attributes): Product

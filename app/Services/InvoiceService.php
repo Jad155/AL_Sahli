@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\Repositories\CustomerRepositoryInterface;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\DTOs\AddInvoiceItemData;
@@ -17,12 +18,14 @@ use App\Enums\Currency;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMode;
 use App\Enums\PaymentStatus;
-use App\Enums\SaleType;
+use App\Enums\PriceTier;
 use App\Enums\StockMovementType;
 use App\Enums\StockSource;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
+use App\Models\User;
+use App\Support\SypRounding;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
@@ -33,15 +36,41 @@ class InvoiceService
     public function __construct(
         private readonly InvoiceRepositoryInterface $invoices,
         private readonly ProductRepositoryInterface $products,
+        private readonly CustomerRepositoryInterface $customers,
         private readonly StockService $stock,
         private readonly PaymentService $payments,
         private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
     ) {}
 
-    public function list(array $filters, int $perPage): LengthAwarePaginator
+    /** السوبر أدمن والأدمن: كل الفواتير. الوركر: فواتيره بس (مهما كانت الفلاتر). */
+    public function list(array $filters, int $perPage, User $viewer): LengthAwarePaginator
     {
+        if (! $viewer->role->canViewAllInvoices()) {
+            $filters['seller_id'] = $viewer->id;
+        }
+
         return $this->invoices->paginate($filters, $perPage);
+    }
+
+    /** البحث عن فاتورة برقمها (للمرتجعات وتسديد الديون) */
+    public function findByNumber(string $number, User $viewer): Invoice
+    {
+        $invoice = $this->invoices->findByNumber($number)
+            ?? throw new NotFoundHttpException('لا يوجد فاتورة بهالرقم.');
+
+        $this->assertCanView($invoice, $viewer);
+
+        return $this->invoices->loadDetails($invoice);
+    }
+
+    public function assertCanView(Invoice $invoice, User $viewer): void
+    {
+        abort_unless(
+            $viewer->role->canViewAllInvoices() || (int) $invoice->seller_id === (int) $viewer->id,
+            403,
+            'هي الفاتورة مو إلك، بتقدر تشوف بس الفواتير يلي بعتها.'
+        );
     }
 
     public function show(Invoice $invoice): Invoice
@@ -55,7 +84,7 @@ class InvoiceService
         $invoice = $this->invoices->create([
             'customer_id' => $data->customerId,
             'seller_id' => $data->sellerId,
-            'sale_type' => $data->saleType,
+            'price_tier' => $this->resolveTier($data->priceTier, $data->customerId),
             'exchange_rate' => $this->converter->rate(),
             'status' => InvoiceStatus::Draft,
             'notes' => $data->notes,
@@ -69,7 +98,7 @@ class InvoiceService
     {
         return $this->db->transaction(function () use ($data) {
             $invoice = $this->startDraft(new StartInvoiceData(
-                $data->customerId, $data->sellerId, $data->saleType, $data->notes
+                $data->customerId, $data->sellerId, $data->priceTier, $data->notes
             ));
 
             foreach ($data->items as $item) {
@@ -112,9 +141,8 @@ class InvoiceService
                     'quantity' => $existing->quantity + $data->quantity,
                 ] + ($adjusted !== null ? ['adjusted_unit_price_usd' => $adjusted] : []));
             } else {
-                $listPrice = (float) ($invoice->sale_type === SaleType::Wholesale
-                    ? $product->wholesale_price_usd
-                    : $product->retail_price_usd);
+                // السعر حسب دور الزبون (طالب/طبيب/صيدلي/عموم)
+                $listPrice = $product->priceFor($invoice->price_tier);
 
                 $this->invoices->createItem($invoice, [
                     'product_id' => $product->id,
@@ -197,9 +225,26 @@ class InvoiceService
             ]);
         }
 
-        $this->invoices->update($invoice, $changes);
+        // بالمسودة: تغيير الزبون أو فئة السعر بيعيد تسعير البنود حسب الدور الجديد
+        if ($invoice->status === InvoiceStatus::Draft
+            && (array_key_exists('price_tier', $changes) || array_key_exists('customer_id', $changes))) {
+            $explicit = isset($changes['price_tier']) ? PriceTier::from($changes['price_tier']) : null;
+            $customerId = array_key_exists('customer_id', $changes) ? $changes['customer_id'] : $invoice->customer_id;
+            $changes['price_tier'] = $this->resolveTier($explicit, $customerId !== null ? (int) $customerId : null);
+        } else {
+            unset($changes['price_tier']);
+        }
 
-        return $this->invoices->loadDetails($invoice);
+        return $this->db->transaction(function () use ($invoice, $changes) {
+            $oldTier = $invoice->price_tier;
+            $this->invoices->update($invoice, $changes);
+
+            if ($invoice->price_tier !== $oldTier) {
+                return $this->repriceItems($invoice);
+            }
+
+            return $this->invoices->loadDetails($invoice);
+        });
     }
 
     /** إنهاء المسودة مع تحديد الدفع: كامل، جزئي، أو دين */
@@ -294,6 +339,12 @@ class InvoiceService
             throw ValidationException::withMessages(['invoice' => 'لا يمكن تعديل فاتورة ملغاة.']);
         }
 
+        if ($invoice->status === InvoiceStatus::Replaced) {
+            throw ValidationException::withMessages([
+                'invoice' => 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، اشتغل على الفاتورة الجديدة.',
+            ]);
+        }
+
         if ((float) $invoice->returned_usd > 0) {
             throw ValidationException::withMessages(['invoice' => 'لا يمكن تعديل فاتورة عليها مرتجعات.']);
         }
@@ -316,13 +367,14 @@ class InvoiceService
                 return null;
             }
 
-            $amount = $plan->currency === Currency::Syp ? round($total * $rate, 2) : round($total, 4);
+            // بالليرة: المجموع المقرّب (مجموع أسعار الوحدات المقرّبة)
+            $amount = $plan->currency === Currency::Syp ? (float) $invoice->adjusted_total_syp : round($total, 4);
 
             return new PaymentData($amount, $plan->currency, $plan->method, $plan->note, $actorId);
         }
 
         $paid = (float) ($plan->amount ?? 0);
-        $paidUsd = $this->converter->toUsd($paid, $plan->currency, $rate);
+        $paidUsd = $this->converter->toUsd($paid, $plan->currency, $plan->currency === Currency::Syp ? $invoice->sypRate() : $rate);
 
         if ($paidUsd >= $total - PaymentStatus::TOLERANCE) {
             throw ValidationException::withMessages([
@@ -377,6 +429,13 @@ class InvoiceService
         $adjusted = round($invoice->items->sum(
             fn (InvoiceItem $i) => $i->quantity * (float) $i->adjusted_unit_price_usd
         ), 4);
+        $rate = (float) $invoice->exchange_rate;
+        $realSyp = round($invoice->items->sum(
+            fn (InvoiceItem $i) => $i->quantity * SypRounding::unitPrice($i->real_unit_price_usd, $rate)
+        ), 2);
+        $adjustedSyp = round($invoice->items->sum(
+            fn (InvoiceItem $i) => $i->quantity * SypRounding::unitPrice($i->adjusted_unit_price_usd, $rate)
+        ), 2);
         $paid = (float) $invoice->paid_usd;
 
         if ($paid - $adjusted > PaymentStatus::TOLERANCE) {
@@ -397,10 +456,46 @@ class InvoiceService
         $this->invoices->update($invoice, [
             'real_total_usd' => $real,
             'adjusted_total_usd' => $adjusted,
+            'real_total_syp' => $realSyp,
+            'adjusted_total_syp' => $adjustedSyp,
             'payment_status' => $status,
         ]);
 
         return $this->invoices->loadDetails($invoice);
+    }
+
+    /** فئة السعر: يلي انبعتت صراحة، وإلا دور الزبون، وإلا عموم */
+    private function resolveTier(?PriceTier $explicit, ?int $customerId): PriceTier
+    {
+        if ($explicit !== null) {
+            return $explicit;
+        }
+
+        if ($customerId !== null) {
+            return $this->customers->find($customerId)?->role ?? PriceTier::Public;
+        }
+
+        return PriceTier::Public;
+    }
+
+    /** إعادة تسعير بنود المسودة بعد تغيير فئة السعر (البند يلي سعره معدّل يدوياً بيضل متل ما هو) */
+    private function repriceItems(Invoice $invoice): Invoice
+    {
+        $invoice->load('items.product');
+
+        foreach ($invoice->items as $item) {
+            if ($item->product === null) {
+                continue;
+            }
+
+            $wasListPrice = abs((float) $item->adjusted_unit_price_usd - (float) $item->real_unit_price_usd) < 0.00005;
+            $newPrice = $item->product->priceFor($invoice->price_tier);
+
+            $this->invoices->updateItem($item, ['real_unit_price_usd' => $newPrice]
+                + ($wasListPrice ? ['adjusted_unit_price_usd' => $newPrice] : []));
+        }
+
+        return $this->recalculate($invoice);
     }
 
     private function assertSellable(Product $product): void

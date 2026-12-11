@@ -11,9 +11,10 @@ class UserSeeder extends Seeder
     public function run(): void
     {
         $users = [
-            ['name' => 'Super Admin',     'email' => 'superadmin@example.com', 'role' => UserRole::SuperAdmin],
-            ['name' => 'الريسبشن',        'email' => 'admin@example.com',      'role' => UserRole::Admin],
-            ['name' => 'البائع الجوال',   'email' => 'field@example.com',      'role' => UserRole::FieldSeller],
+            ['name' => 'Super Admin',    'email' => 'superadmin@example.com', 'phone' => '0933000001', 'role' => UserRole::SuperAdmin],
+            ['name' => 'ريم (الريسبشن)', 'email' => 'admin@example.com',      'phone' => '0933000002', 'role' => UserRole::Admin],
+            ['name' => 'سامر (وركر)',    'email' => 'field@example.com',      'phone' => '0933000003', 'role' => UserRole::Worker],
+            ['name' => 'لين (وركر)',     'email' => 'worker2@example.com',    'phone' => '0933000004', 'role' => UserRole::Worker],
         ];
 
         foreach ($users as $data) {
@@ -21,6 +22,7 @@ class UserSeeder extends Seeder
                 ['email' => $data['email']],
                 [
                     'name' => $data['name'],
+                    'phone' => $data['phone'],
                     'password' => 'password',
                     'role' => $data['role'],
                     'is_active' => true,

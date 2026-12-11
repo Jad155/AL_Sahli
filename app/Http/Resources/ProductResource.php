@@ -2,33 +2,57 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\PriceTier;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
+use App\Support\SypRounding;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Product */
+/**
+ * الأسعار بالدولار (بدون تقريب) وبالليرة (مقرّبة).
+ * ?price_tier=doctor بيضيف "price" = سعر هالفئة.
+ *
+ * @mixin \App\Models\Product
+ */
 class ProductResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $converter = app(CurrencyConverter::class);
-        $price = fn ($usd) => ['usd' => (float) $usd, 'syp' => $converter->usdToSyp($usd)];
+        $rate = app(CurrencyConverter::class)->rate();
+        $price = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
+        $tier = PriceTier::tryFrom((string) $request->query('price_tier'));
+
+        $prices = ['cost' => $this->when(
+            (bool) $request->user()?->role->canViewCostPrice(),
+            fn () => $price($this->cost_price_usd)
+        )];
+
+        foreach (PriceTier::cases() as $case) {
+            $prices[$case->value] = $price($this->priceFor($case));
+        }
 
         return [
             'id' => $this->id,
             'name' => $this->name,
+            'product_code' => $this->product_code,
+            'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
             'description' => $this->description,
             'image_url' => app(ImageUploader::class)->url($this->image_path),
-            'prices' => [
-                'cost' => $this->when(
-                    $request->user()->role->canViewCostPrice(),
-                    fn () => $price($this->cost_price_usd)
-                ),
-                'wholesale' => $price($this->wholesale_price_usd),
-                'retail' => $price($this->retail_price_usd),
-            ],
+            'category' => $this->whenLoaded('category', fn () => $this->category ? [
+                'id' => $this->category->id,
+                'name' => $this->category->name,
+                'parent' => $this->category->parent ? [
+                    'id' => $this->category->parent->id,
+                    'name' => $this->category->parent->name,
+                ] : null,
+            ] : null),
+            'prices' => $prices,
+            'price' => $this->when($tier !== null, fn () => [
+                'tier' => $tier->value,
+                'tier_label' => $tier->label(),
+            ] + $price($this->priceFor($tier))),
             'stock_quantity' => $this->stock_quantity,
             'min_stock_alert' => $this->min_stock_alert,
             'is_low_stock' => $this->isLowStock(),

@@ -3,8 +3,10 @@
 namespace App\Http\Resources;
 
 use App\DTOs\ProductMatch;
+use App\Enums\PriceTier;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
+use App\Support\SypRounding;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -15,13 +17,12 @@ class ProductMatchResource extends JsonResource
         /** @var ProductMatch $match */
         $match = $this->resource;
 
-        $converter = app(CurrencyConverter::class);
-        $price = fn ($usd) => ['usd' => (float) $usd, 'syp' => $converter->usdToSyp($usd)];
-        $prices = fn ($product) => array_filter([
-            'retail' => $price($product->retail_price_usd),
-            'wholesale' => $price($product->wholesale_price_usd),
-            'cost' => $request->user()?->role->canViewCostPrice() ? $price($product->cost_price_usd) : null,
-        ]);
+        $rate = app(CurrencyConverter::class)->rate();
+        $price = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
+        $prices = fn ($product) => array_filter(
+            collect(PriceTier::cases())->mapWithKeys(fn (PriceTier $t) => [$t->value => $price($product->priceFor($t))])->all()
+            + ['cost' => $request->user()?->role->canViewCostPrice() ? $price($product->cost_price_usd) : null]
+        );
 
         return [
             'found' => $match->found(),
@@ -36,6 +37,8 @@ class ProductMatchResource extends JsonResource
                 'rank' => $i + 1,
                 'product_id' => $m['product']->id,
                 'name' => $m['product']->name,
+                'product_code' => $m['product']->product_code,
+                'manufacturer' => $m['product']->manufacturer,
                 'barcode' => $m['product']->barcode,
                 'confidence' => round($m['confidence'], 3),
                 'stock_quantity' => $m['product']->stock_quantity,

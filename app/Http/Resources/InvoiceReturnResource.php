@@ -2,7 +2,7 @@
 
 namespace App\Http\Resources;
 
-use App\Services\CurrencyConverter;
+use App\Support\SypRounding;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -12,8 +12,9 @@ class InvoiceReturnResource extends JsonResource
     public function toArray(Request $request): array
     {
         $rate = (float) $this->exchange_rate;
-        $converter = app(CurrencyConverter::class);
-        $money = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => $converter->usdToSyp($usd, $rate)];
+        $money = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => round((float) $usd * $rate, 2)];
+        // سعر الوحدة بالليرة مقرّب متل الفاتورة
+        $unit = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
 
         return [
             'id' => $this->id,
@@ -39,6 +40,9 @@ class InvoiceReturnResource extends JsonResource
                     'method' => $this->refund_method,
                 ],
             ],
+            // deferred = العنصر رجع عالمخزون والحساب بيصير لما تطلع الفاتورة الجديدة
+            'deferred' => (bool) $this->deferred,
+            'reissued_invoice_id' => $this->reissued_invoice_id,
             'reason' => $this->reason,
             'window_overridden' => $this->window_overridden,
             'returned_at' => $this->returned_at->toIso8601String(),
@@ -49,8 +53,11 @@ class InvoiceReturnResource extends JsonResource
                     'product_name' => $i->product_name,
                     'quantity' => $i->quantity,
                     'restocked' => $i->restocked,
-                    'unit_price' => $money($i->adjusted_unit_price_usd),
-                    'line_total' => $money($i->quantity * (float) $i->adjusted_unit_price_usd),
+                    'unit_price' => $unit($i->adjusted_unit_price_usd),
+                    'line_total' => [
+                        'usd' => round($i->quantity * (float) $i->adjusted_unit_price_usd, 4),
+                        'syp' => round($i->quantity * SypRounding::unitPrice($i->adjusted_unit_price_usd, $rate), 2),
+                    ],
                 ]
             )->all()),
         ];

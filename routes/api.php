@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\CustomerAccountController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\DebtController;
 use App\Http\Controllers\Api\V1\ExchangeRateController;
 use App\Http\Controllers\Api\V1\InvoiceController;
 use App\Http\Controllers\Api\V1\InvoiceItemController;
+use App\Http\Controllers\Api\V1\InvoiceReissueController;
 use App\Http\Controllers\Api\V1\InvoiceScanController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\ProductController;
@@ -20,24 +22,60 @@ Route::prefix('v1')->group(function () {
 
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 
-    // كل الأدوار
-    Route::middleware(['auth:sanctum', 'role:super_admin,admin,field_seller'])->group(function () {
+    // كل الأدوار (سوبر أدمن + أدمن + وركر)
+    // الوركر: إضافة زبون، تصفح المنتجات والفئات، البيع وإنشاء الفواتير، والاطلاع على فواتيره بس
+    Route::middleware(['auth:sanctum', 'role:super_admin,admin,worker'])->group(function () {
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
 
         Route::get('exchange-rates/current', [ExchangeRateController::class, 'current']);
+
+        // الفئات والتصنيفات (تصفح)
+        Route::get('categories', [CategoryController::class, 'index']);
+        Route::get('categories/{category}', [CategoryController::class, 'show']);
 
         Route::get('products', [ProductController::class, 'index']);
         Route::get('products/barcode/{barcode}', [ProductController::class, 'byBarcode']);
         // البحث عن منتج بالصورة أو الباركود (بدون تغيير المخزون)
         Route::post('products/identify', [ProductController::class, 'identify'])->middleware('throttle:30,1');
         Route::get('products/{product}', [ProductController::class, 'show']);
+
+        // الزباين: تصفح + إضافة
+        Route::get('customers', [CustomerController::class, 'index']);
+        Route::post('customers', [CustomerController::class, 'store']);
+        Route::get('customers/{customer}', [CustomerController::class, 'show']);
+
+        // الفواتير (الوركر بيشوف ويشتغل على فواتيره بس)
+        Route::get('invoices', [InvoiceController::class, 'index']);
+        Route::post('invoices', [InvoiceController::class, 'store']);
+        Route::post('invoices/draft', [InvoiceController::class, 'draft']);
+        Route::get('invoices/number/{number}', [InvoiceController::class, 'byNumber']);
+
+        Route::middleware('invoice.owner')->group(function () {
+            Route::get('invoices/{invoice}', [InvoiceController::class, 'show']);
+            Route::patch('invoices/{invoice}', [InvoiceController::class, 'update']);
+            Route::post('invoices/{invoice}/finalize', [InvoiceController::class, 'finalize']);
+
+            // بنود الفاتورة (البيع السريع)
+            Route::post('invoices/{invoice}/items', [InvoiceItemController::class, 'store']);
+            Route::patch('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'update']);
+            Route::delete('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'destroy']);
+
+            // إضافة صنف بالصورة أو الباركود (يُنقص المخزون)
+            Route::post('invoices/{invoice}/scan', [InvoiceScanController::class, 'store'])->middleware('throttle:30,1');
+            Route::post('invoices/{invoice}/scan/{scan}/confirm', [InvoiceScanController::class, 'confirm']);
+        });
     });
 
     // سوبر أدمن + أدمن (الريسبشن)
     Route::middleware(['auth:sanctum', 'role:super_admin,admin'])->group(function () {
         Route::get('exchange-rates', [ExchangeRateController::class, 'index']);
         Route::post('exchange-rates', [ExchangeRateController::class, 'store']);
+
+        // إدارة الفئات والتصنيفات
+        Route::post('categories', [CategoryController::class, 'store']);
+        Route::put('categories/{category}', [CategoryController::class, 'update']);
+        Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
 
         Route::post('products', [ProductController::class, 'store']);
         Route::put('products/{product}', [ProductController::class, 'update']);
@@ -46,7 +84,9 @@ Route::prefix('v1')->group(function () {
         Route::post('products/{product}/stock', [StockController::class, 'store']);
         Route::get('stock-movements', [StockController::class, 'index']);
 
-        Route::apiResource('customers', CustomerController::class);
+        Route::put('customers/{customer}', [CustomerController::class, 'update']);
+        Route::patch('customers/{customer}', [CustomerController::class, 'update']);
+        Route::delete('customers/{customer}', [CustomerController::class, 'destroy']);
 
         // حساب الزبون والديون والدفعات
         Route::get('customers/{customer}/account', [CustomerAccountController::class, 'account']);
@@ -58,32 +98,24 @@ Route::prefix('v1')->group(function () {
         Route::get('payments/summary', [PaymentController::class, 'summary']);
 
         // الفواتير
-        Route::get('invoices', [InvoiceController::class, 'index']);
-        Route::post('invoices', [InvoiceController::class, 'store']);
-        Route::post('invoices/draft', [InvoiceController::class, 'draft']);
-        Route::get('invoices/{invoice}', [InvoiceController::class, 'show']);
-        Route::patch('invoices/{invoice}', [InvoiceController::class, 'update']);
         Route::put('invoices/{invoice}/prices', [InvoiceController::class, 'updatePrices']);
-        Route::post('invoices/{invoice}/finalize', [InvoiceController::class, 'finalize']);
         Route::post('invoices/{invoice}/cancel', [InvoiceController::class, 'cancel']);
         Route::post('invoices/{invoice}/payments', [PaymentController::class, 'storeForInvoice']);
 
-        // المرتجعات
+        // تسديد باقي الدين + فاتورة جديدة (بدون تنقيص المخزون)
+        Route::post('invoices/{invoice}/settle', [InvoiceReissueController::class, 'settle']);
+
+        // المرتجعات: ابحث عن الفاتورة برقمها (invoices/number/{number})، اكبس عالعنصر،
+        // وبس يخلص الزبون طلّع الفاتورة الجديدة
+        Route::post('invoices/{invoice}/items/{item}/return', [InvoiceReissueController::class, 'returnItem']);
+        Route::post('invoices/{invoice}/reissue', [InvoiceReissueController::class, 'reissue']);
+
         Route::get('returns', [ReturnController::class, 'index']);
         Route::get('returns/{invoiceReturn}', [ReturnController::class, 'show']);
         Route::get('invoices/{invoice}/returns', [ReturnController::class, 'forInvoice']);
         Route::post('invoices/{invoice}/returns', [ReturnController::class, 'store']);
         // مرتجع بالصورة أو الباركود (يزيد المخزون)
         Route::post('invoices/{invoice}/returns/scan', [ReturnController::class, 'scan'])->middleware('throttle:30,1');
-
-        // بنود الفاتورة (البيع السريع)
-        Route::post('invoices/{invoice}/items', [InvoiceItemController::class, 'store']);
-        Route::patch('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'update']);
-        Route::delete('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'destroy']);
-
-        // إضافة صنف بالصورة أو الباركود (يُنقص المخزون)
-        Route::post('invoices/{invoice}/scan', [InvoiceScanController::class, 'store'])->middleware('throttle:30,1');
-        Route::post('invoices/{invoice}/scan/{scan}/confirm', [InvoiceScanController::class, 'confirm']);
     });
 
     // السوبر أدمن فقط
@@ -100,6 +132,9 @@ Route::prefix('v1')->group(function () {
             Route::get('customers', 'customers');
             Route::get('adjustments', 'adjustments');
             Route::get('inventory', 'inventory');
+            // الديون: مين مدين ومين دافع دفعة، "دفع 100 من 200"
+            Route::get('debts', 'debts');
+            Route::get('debtors', 'debtors');
         });
     });
 });

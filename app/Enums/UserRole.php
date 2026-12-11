@@ -5,25 +5,31 @@ namespace App\Enums;
 enum UserRole: string
 {
     case SuperAdmin = 'super_admin';
-    case Admin = 'admin';             // الريسبشن
-    case FieldSeller = 'field_seller'; // محجوز للمرحلة القادمة
+    case Admin = 'admin';   // الريسبشن
+    case Worker = 'worker'; // البائع (وركر)
 
     public function label(): string
     {
         return match ($this) {
             self::SuperAdmin => 'سوبر أدمن',
             self::Admin => 'أدمن (ريسبشن)',
-            self::FieldSeller => 'بائع جوال',
+            self::Worker => 'وركر (بائع)',
         };
     }
 
     public function canManageExchangeRate(): bool
     {
-        return $this !== self::FieldSeller;
+        return $this !== self::Worker;
     }
 
     public function canViewCostPrice(): bool
     {
         return $this === self::SuperAdmin;
+    }
+
+    /** السوبر أدمن والأدمن بيشوفوا كل الفواتير، الوركر بس فواتيره */
+    public function canViewAllInvoices(): bool
+    {
+        return $this !== self::Worker;
     }
 }

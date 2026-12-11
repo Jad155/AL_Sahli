@@ -10,6 +10,8 @@ interface InvoiceRepositoryInterface
 {
     public function paginate(array $filters, int $perPage): LengthAwarePaginator;
 
+    public function findByNumber(string $number): ?Invoice;
+
     public function create(array $attributes): Invoice;
 
     public function update(Invoice $invoice, array $attributes): Invoice;

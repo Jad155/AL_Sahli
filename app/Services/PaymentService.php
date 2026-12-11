@@ -36,7 +36,14 @@ class PaymentService
                 ]);
             }
 
-            $rate = (float) $invoice->exchange_rate;
+            if ($invoice->returns()->where('deferred', true)->exists()) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'في عناصر مرتجعة من هي الفاتورة لسا ما طلعتلها فاتورة جديدة، طلّع الفاتورة الجديدة أولاً.',
+                ]);
+            }
+
+            // دفعات الليرة بتتحول بسعر الفاتورة الفعلي (مجموع الليرة المقرّب ÷ مجموع الدولار)
+            $rate = $data->currency === Currency::Syp ? $invoice->sypRate() : (float) $invoice->exchange_rate;
             $usd = $this->converter->toUsd($data->amount, $data->currency, $rate);
             $due = $this->dueUsd($invoice);
 
@@ -45,9 +52,14 @@ class PaymentService
                     'amount' => sprintf(
                         'المبلغ أكبر من المتبقي على الفاتورة (%s $ = %s ل.س).',
                         number_format($due, 2),
-                        number_format($due * $rate, 2)
+                        number_format($due * $invoice->sypRate(), 2)
                     ),
                 ]);
+            }
+
+            // دفع المتبقي بالليرة بالضبط = تسديد كامل (بدون فروقات تقريب)
+            if ($due - $usd <= PaymentStatus::TOLERANCE * 5 && $data->currency === Currency::Syp) {
+                $usd = $due;
             }
 
             $payment = $this->record($invoice->customer_id, $data, $rate, $usd);
@@ -189,6 +201,54 @@ class PaymentService
 
             return $payment->load(['customer:id,name', 'receiver:id,name', 'allocations.invoice:id,invoice_number']);
         });
+    }
+
+    /**
+     * بعد إصدار فاتورة بديلة: ننقل الدفعات الحقيقية من الفاتورة القديمة للجديدة لحد $moveUsd،
+     * وبعدها نحرر $releaseUsd (بيصير رصيد للزبون). الباقي بيضل عالقديمة (انرد للزبون كاش).
+     */
+    public function transferToReissuedInvoice(Invoice $old, Invoice $new, float $moveUsd, float $releaseUsd): void
+    {
+        $toMove = round($moveUsd, 4);
+        $toRelease = round($releaseUsd, 4);
+
+        foreach ($this->payments->realAllocationsForUpdate($old->id) as $allocation) {
+            $available = (float) $allocation->amount_usd;
+
+            if ($toMove > 0.00005) {
+                $take = min($available, $toMove);
+                $this->payments->moveAllocation($allocation, $new->id, $take);
+                $toMove = round($toMove - $take, 4);
+                $available = round($available - $take, 4);
+
+                if ($available <= 0.00005) {
+                    continue;
+                }
+
+                $allocation->refresh();
+            }
+
+            if ($toRelease > 0.00005) {
+                $take = min($available, $toRelease);
+                $this->payments->releaseAllocation($allocation, $take);
+                $toRelease = round($toRelease - $take, 4);
+            }
+        }
+
+        $this->refresh($old);
+        $this->refresh($new);
+    }
+
+    /** إعادة حساب المدفوع وحالة الدفع لفاتورة */
+    public function refresh(Invoice $invoice): void
+    {
+        $this->refreshInvoice($invoice);
+    }
+
+    /** مجموع الدفعات الحقيقية (مو قيود مرتجعات) على فاتورة */
+    public function realPaidUsd(Invoice $invoice): float
+    {
+        return round((float) $this->payments->realAllocationsForUpdate($invoice->id)->sum('amount_usd'), 4);
     }
 
     private function record(?int $customerId, PaymentData $data, float $rate, float $usd): Payment

@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Contracts\Repositories\AiScanRepositoryInterface;
+use App\Contracts\Repositories\CategoryRepositoryInterface;
 use App\Contracts\Repositories\CustomerRepositoryInterface;
 use App\Contracts\Repositories\ExchangeRateRepositoryInterface;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
@@ -15,6 +16,7 @@ use App\Contracts\Repositories\UserRepositoryInterface;
 use App\Contracts\Services\ProductRecognizerInterface;
 use App\Repositories\Cache\CachedExchangeRateRepository;
 use App\Repositories\Eloquent\EloquentAiScanRepository;
+use App\Repositories\Eloquent\EloquentCategoryRepository;
 use App\Repositories\Eloquent\EloquentCustomerRepository;
 use App\Repositories\Eloquent\EloquentExchangeRateRepository;
 use App\Repositories\Eloquent\EloquentInvoiceRepository;
@@ -37,6 +39,7 @@ class RepositoryServiceProvider extends ServiceProvider
     {
         $this->app->bind(UserRepositoryInterface::class, EloquentUserRepository::class);
         $this->app->bind(ProductRepositoryInterface::class, EloquentProductRepository::class);
+        $this->app->bind(CategoryRepositoryInterface::class, EloquentCategoryRepository::class);
         $this->app->bind(StockMovementRepositoryInterface::class, EloquentStockMovementRepository::class);
         $this->app->bind(CustomerRepositoryInterface::class, EloquentCustomerRepository::class);
         $this->app->bind(InvoiceRepositoryInterface::class, EloquentInvoiceRepository::class);

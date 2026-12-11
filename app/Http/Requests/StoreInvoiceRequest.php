@@ -5,7 +5,7 @@ namespace App\Http\Requests;
 use App\DTOs\CreateInvoiceData;
 use App\DTOs\InvoiceItemData;
 use App\Enums\Currency;
-use App\Enums\SaleType;
+use App\Enums\PriceTier;
 use App\Http\Requests\Concerns\HasPaymentPlan;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -23,7 +23,8 @@ class StoreInvoiceRequest extends FormRequest
     {
         return array_merge([
             'customer_id' => ['nullable', Rule::exists('customers', 'id')->whereNull('deleted_at')],
-            'sale_type' => ['required', Rule::enum(SaleType::class)],
+            // اختياري: إذا ما انبعت بياخد دور الزبون (student|doctor|pharmacist|public)
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'currency' => ['nullable', Rule::enum(Currency::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
             'items' => ['required', 'array', 'min:1'],
@@ -50,7 +51,7 @@ class StoreInvoiceRequest extends FormRequest
         return new CreateInvoiceData(
             customerId: $this->validated('customer_id') !== null ? (int) $this->validated('customer_id') : null,
             sellerId: $this->user()->id,
-            saleType: SaleType::from($this->validated('sale_type')),
+            priceTier: PriceTier::tryFrom((string) $this->validated('price_tier')),
             currency: Currency::from($this->validated('currency') ?? 'usd'),
             notes: $this->validated('notes'),
             items: array_map(

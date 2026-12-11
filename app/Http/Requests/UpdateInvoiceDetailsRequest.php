@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\DTOs\InvoiceDetailsData;
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -18,6 +19,8 @@ class UpdateInvoiceDetailsRequest extends FormRequest
         return [
             'customer_id' => ['sometimes', 'nullable', Rule::exists('customers', 'id')->whereNull('deleted_at')],
             'notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            // تغيير فئة السعر بالمسودة بيعيد تسعير البنود
+            'price_tier' => ['sometimes', Rule::enum(PriceTier::class)],
         ];
     }
 

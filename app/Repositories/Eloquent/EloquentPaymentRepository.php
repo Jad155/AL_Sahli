@@ -118,13 +118,13 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
             ->whereNull('deleted_at')
             ->selectRaw("
                 COALESCE(SUM(adjusted_total_usd), 0) AS invoiced_usd,
-                COALESCE(SUM(adjusted_total_usd * exchange_rate), 0) AS invoiced_syp,
+                COALESCE(SUM(adjusted_total_syp), 0) AS invoiced_syp,
                 COALESCE(SUM(paid_usd), 0) AS paid_usd,
-                COALESCE(SUM(paid_usd * exchange_rate), 0) AS paid_syp,
+                COALESCE(SUM(paid_usd * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate)), 0) AS paid_syp,
                 COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS debt_usd,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN (adjusted_total_usd - paid_usd) * exchange_rate ELSE 0 END), 0) AS debt_syp,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS debt_syp,
                 COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURDATE() THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * exchange_rate ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS overdue_syp,
                 COUNT(CASE WHEN payment_status <> 'paid' THEN 1 END) AS open_invoices
             ")
             ->first();
@@ -165,9 +165,9 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 COUNT(*) AS open_invoices,
                 COUNT(DISTINCT customer_id) AS debtors,
                 COALESCE(SUM(adjusted_total_usd - paid_usd), 0) AS debt_usd,
-                COALESCE(SUM((adjusted_total_usd - paid_usd) * exchange_rate), 0) AS debt_syp,
+                COALESCE(SUM((adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate)), 0) AS debt_syp,
                 COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * exchange_rate ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS overdue_syp,
                 COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN 1 ELSE 0 END), 0) AS overdue_invoices
             ")
             ->first();
@@ -196,7 +196,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 customers.phone AS customer_phone,
                 COUNT(*) AS open_invoices,
                 SUM(invoices.adjusted_total_usd - invoices.paid_usd) AS debt_usd,
-                SUM((invoices.adjusted_total_usd - invoices.paid_usd) * invoices.exchange_rate) AS debt_syp,
+                SUM((invoices.adjusted_total_usd - invoices.paid_usd) * COALESCE(invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0), invoices.exchange_rate)) AS debt_syp,
                 SUM(CASE WHEN invoices.due_date IS NOT NULL AND invoices.due_date < CURDATE() THEN invoices.adjusted_total_usd - invoices.paid_usd ELSE 0 END) AS overdue_usd,
                 MIN(COALESCE(invoices.finalized_at, invoices.created_at)) AS oldest_invoice_at
             ")
@@ -284,5 +284,50 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
             ->where('payment_status', '!=', PaymentStatus::Paid->value)
             ->orderByRaw('COALESCE(finalized_at, created_at) ASC')
             ->orderBy('id');
+    }
+
+    public function realAllocationsForUpdate(int $invoiceId): \Illuminate\Support\Collection
+    {
+        return PaymentAllocation::query()
+            ->select('payment_allocations.*')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where('payment_allocations.invoice_id', $invoiceId)
+            ->whereNull('payments.voided_at')
+            ->where('payments.method', '!=', PaymentMethod::ReturnCredit->value)
+            ->orderBy('payment_allocations.id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    public function moveAllocation(PaymentAllocation $allocation, int $toInvoiceId, float $amountUsd): void
+    {
+        $amountUsd = round($amountUsd, 4);
+
+        if ($amountUsd >= (float) $allocation->amount_usd - 0.00005) {
+            $allocation->update(['invoice_id' => $toInvoiceId]);
+
+            return;
+        }
+
+        $allocation->update(['amount_usd' => round((float) $allocation->amount_usd - $amountUsd, 4)]);
+
+        PaymentAllocation::create([
+            'payment_id' => $allocation->payment_id,
+            'invoice_id' => $toInvoiceId,
+            'amount_usd' => $amountUsd,
+        ]);
+    }
+
+    public function releaseAllocation(PaymentAllocation $allocation, float $amountUsd): void
+    {
+        $left = round((float) $allocation->amount_usd - $amountUsd, 4);
+
+        if ($left <= 0.00005) {
+            $allocation->delete();
+
+            return;
+        }
+
+        $allocation->update(['amount_usd' => $left]);
     }
 }

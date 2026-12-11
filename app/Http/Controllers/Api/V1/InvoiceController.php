@@ -23,17 +23,27 @@ class InvoiceController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        // customer_name = البحث باسم الزبون، search = رقم الفاتورة أو اسم الزبون
+        // الوركر بترجعلو فواتيره بس
         return InvoiceResource::collection($this->service->list(
             $request->only([
-                'customer_id', 'seller_id', 'status', 'payment_status', 'overdue', 'date_from', 'date_to',
+                'customer_id', 'customer_name', 'search', 'invoice_number', 'seller_id',
+                'status', 'payment_status', 'overdue', 'date_from', 'date_to',
             ]),
             $this->perPage($request),
+            $request->user(),
         ));
     }
 
     public function show(Invoice $invoice): InvoiceResource
     {
         return InvoiceResource::make($this->service->show($invoice));
+    }
+
+    /** البحث عن فاتورة برقمها الكامل (مثلاً INV-202612-00001) */
+    public function byNumber(Request $request, string $number): InvoiceResource
+    {
+        return InvoiceResource::make($this->service->findByNumber($number, $request->user()));
     }
 
     /** فاتورة كاملة بطلب واحد */

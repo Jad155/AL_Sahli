@@ -18,13 +18,24 @@ class ImageUploader
 
     public function delete(?string $path): void
     {
-        if ($path !== null) {
+        // صور الداتا التجريبية بمجلد public/images ما بتنحذف
+        if ($path !== null && ! $this->isBundled($path)) {
             Storage::disk(self::DISK)->delete($path);
         }
     }
 
     public function url(?string $path): ?string
     {
-        return $path !== null ? Storage::disk(self::DISK)->url($path) : null;
+        if ($path === null) {
+            return null;
+        }
+
+        // صور الداتا التجريبية (public/images/products) بتضل موجودة حتى بعد إعادة الرفع على السيرفر
+        return $this->isBundled($path) ? asset($path) : Storage::disk(self::DISK)->url($path);
+    }
+
+    private function isBundled(string $path): bool
+    {
+        return str_starts_with($path, 'images/');
     }
 }

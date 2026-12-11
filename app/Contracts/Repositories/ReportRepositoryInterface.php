@@ -23,5 +23,12 @@ interface ReportRepositoryInterface
 
     public function inventory(): array;
 
+    /** فلاتر الديون: status (unpaid|partial), customer_id, customer_name, seller_id, overdue, sort */
+    public function debtInvoices(array $filters, int $perPage): LengthAwarePaginator;
+
+    public function debtSummary(array $filters): array;
+
+    public function debtors(array $filters, int $perPage): LengthAwarePaginator;
+
     public function lowStockProducts(int $limit): array;
 }

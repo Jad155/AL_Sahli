@@ -36,7 +36,13 @@ class PaymentQueryService
         $creditSyp = $this->converter->usdToSyp($a['credit_usd']);
 
         return [
-            'customer' => ['id' => $customer->id, 'name' => $customer->name, 'phone' => $customer->phone],
+            'customer' => [
+                'id' => $customer->id,
+                'name' => $customer->name,
+                'shop_name' => $customer->shop_name,
+                'role' => $customer->role->value,
+                'phone' => $customer->phone,
+            ],
             'invoiced' => $this->money($a['invoiced_usd'], $a['invoiced_syp']),
             'paid' => $this->money($a['paid_usd'], $a['paid_syp']),
             'outstanding_debt' => $this->money($a['debt_usd'], $a['debt_syp']),
@@ -76,7 +82,7 @@ class PaymentQueryService
 
     private function openInvoice(Invoice $invoice): array
     {
-        $rate = (float) $invoice->exchange_rate;
+        $rate = $invoice->sypRate(); // سعر الفاتورة الفعلي (مجموع الليرة المقرّب)
         $total = (float) $invoice->adjusted_total_usd;
         $paid = (float) $invoice->paid_usd;
         $due = max(0.0, $total - $paid);

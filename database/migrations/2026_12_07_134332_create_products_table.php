@@ -15,7 +15,6 @@ return new class extends Migration
             $table->text('description')->nullable();
             $table->string('image_path')->nullable();
 
-            // كل الأسعار بالدولار (العملة الأساسية)، والدرهم يُحسب بسعر الصرف
             $table->decimal('cost_price_usd', 12, 4)->default(0);       // سعر الشراء
             $table->decimal('wholesale_price_usd', 12, 4)->default(0);  // سعر الجملة
             $table->decimal('retail_price_usd', 12, 4)->default(0);     // سعر المفرق

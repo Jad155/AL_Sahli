@@ -16,9 +16,9 @@ class CustomerService
         private readonly PaymentRepositoryInterface $payments,
     ) {}
 
-    public function list(?string $search, int $perPage): LengthAwarePaginator
+    public function list(?string $search, ?string $role, int $perPage): LengthAwarePaginator
     {
-        return $this->customers->paginate($search, $perPage);
+        return $this->customers->paginate($search, $role, $perPage);
     }
 
     public function create(CustomerData $data, int $userId): Customer

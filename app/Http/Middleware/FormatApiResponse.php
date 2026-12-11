@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * يحوّل أي رد JSON من الكنترولرات للشكل الموحّد {status, message, data}
+ * يحوّل أي رد JSON من الكنترولرات للشكل الموحّد {status, code, message, data}
  * بدون الحاجة لتعديل كل كنترولر. الصفحات (pagination) توضع داخل data:
  * data: { items: [...], pagination: {...} }
  */
@@ -30,6 +30,13 @@ class FormatApiResponse
         $payload = $response->getData(true);
 
         if (ApiResponse::isWrapped($payload)) {
+            // نتأكد إن code موجود ومطابق لكود الرد الفعلي
+            if (($payload['code'] ?? null) !== $response->getStatusCode()) {
+                $payload = ['status' => $payload['status'], 'code' => $response->getStatusCode()]
+                    + array_diff_key($payload, ['status' => 1, 'code' => 1]);
+                $response->setData($payload);
+            }
+
             return $response;
         }
 

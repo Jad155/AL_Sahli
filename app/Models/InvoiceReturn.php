@@ -13,7 +13,7 @@ class InvoiceReturn extends Model
         'total_usd', 'credit_applied_usd', 'store_credit_usd', 'refund_usd',
         'refund_currency', 'refund_amount', 'refund_method',
         'credit_payment_id', 'store_credit_payment_id',
-        'reason', 'window_overridden', 'returned_at',
+        'reason', 'window_overridden', 'deferred', 'reissued_invoice_id', 'returned_at',
     ];
 
     protected function casts(): array
@@ -26,6 +26,7 @@ class InvoiceReturn extends Model
             'refund_usd' => 'decimal:4',
             'refund_amount' => 'decimal:4',
             'window_overridden' => 'boolean',
+            'deferred' => 'boolean',
             'returned_at' => 'datetime',
         ];
     }
@@ -33,6 +34,12 @@ class InvoiceReturn extends Model
     public function invoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class);
+    }
+
+    /** الفاتورة الجديدة يلي طلعت بعد هالمرتجع */
+    public function reissuedInvoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class, 'reissued_invoice_id');
     }
 
     public function customer(): BelongsTo

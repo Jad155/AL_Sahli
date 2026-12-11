@@ -8,7 +8,10 @@ use Illuminate\Support\Collection;
 
 interface ProductRepositoryInterface
 {
-    public function paginate(?string $search, bool $lowStockOnly, int $perPage): LengthAwarePaginator;
+    /** filters: search, category_id (مع تصنيفاتها), manufacturer, low_stock, active_only */
+    public function paginate(array $filters, int $perPage): LengthAwarePaginator;
+
+    public function findByCode(string $code): ?Product;
 
     public function find(int $id): Product;
 

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\Repositories\CategoryRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\DTOs\ProductData;
 use App\DTOs\StockChangeData;
@@ -17,19 +18,30 @@ class ProductService
 {
     public function __construct(
         private readonly ProductRepositoryInterface $products,
+        private readonly CategoryRepositoryInterface $categories,
         private readonly StockService $stock,
         private readonly ImageUploader $images,
         private readonly ConnectionInterface $db,
     ) {}
 
-    public function list(?string $search, bool $lowStockOnly, int $perPage): LengthAwarePaginator
+    public function list(array $filters, int $perPage): LengthAwarePaginator
     {
-        return $this->products->paginate($search, $lowStockOnly, $perPage);
+        if (! empty($filters['category_id'])) {
+            // الفئة الرئيسية بترجع منتجات كل تصنيفاتها كمان
+            $filters['category_ids'] = $this->categories->idsWithChildren((int) $filters['category_id']);
+        }
+
+        return $this->products->paginate($filters, $perPage);
+    }
+
+    public function show(Product $product): Product
+    {
+        return $product->load('category.parent');
     }
 
     public function findByBarcode(string $barcode): Product
     {
-        return $this->products->findByBarcode($barcode)
+        return ($this->products->findByBarcode($barcode) ?? $this->products->findByCode($barcode))?->load('category.parent')
             ?? throw (new ModelNotFoundException)->setModel(Product::class);
     }
 
@@ -54,7 +66,7 @@ class ProductService
                     ));
                 }
 
-                return $product->refresh();
+                return $product->refresh()->load('category.parent');
             });
         } catch (Throwable $e) {
             $this->images->delete($imagePath);
@@ -79,7 +91,7 @@ class ProductService
             $this->images->delete($oldImage);
         }
 
-        return $product;
+        return $product->load('category.parent');
     }
 
     public function delete(Product $product): void

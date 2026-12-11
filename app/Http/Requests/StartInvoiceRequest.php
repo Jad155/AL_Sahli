@@ -3,7 +3,7 @@
 namespace App\Http\Requests;
 
 use App\DTOs\StartInvoiceData;
-use App\Enums\SaleType;
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -18,7 +18,8 @@ class StartInvoiceRequest extends FormRequest
     {
         return [
             'customer_id' => ['nullable', Rule::exists('customers', 'id')->whereNull('deleted_at')],
-            'sale_type' => ['required', Rule::enum(SaleType::class)],
+            // اختياري: إذا ما انبعت بياخد دور الزبون (student|doctor|pharmacist|public)
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
         ];
     }
@@ -28,7 +29,7 @@ class StartInvoiceRequest extends FormRequest
         return new StartInvoiceData(
             customerId: $this->validated('customer_id') !== null ? (int) $this->validated('customer_id') : null,
             sellerId: $this->user()->id,
-            saleType: SaleType::from($this->validated('sale_type')),
+            priceTier: PriceTier::tryFrom((string) $this->validated('price_tier')),
             notes: $this->validated('notes'),
         );
     }

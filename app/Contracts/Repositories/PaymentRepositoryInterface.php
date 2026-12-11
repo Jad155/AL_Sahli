@@ -43,4 +43,13 @@ interface PaymentRepositoryInterface
     public function debtors(string $sort, int $perPage): LengthAwarePaginator;
 
     public function collections(CarbonInterface $from, CarbonInterface $to): array;
+
+    /** تخصيصات الدفعات الحقيقية (مو قيود مرتجعات، ومو مُبطلة) على فاتورة، الأقدم أولاً */
+    public function realAllocationsForUpdate(int $invoiceId): \Illuminate\Support\Collection;
+
+    /** نقل جزء (أو كل) تخصيص لفاتورة ثانية */
+    public function moveAllocation(\App\Models\PaymentAllocation $allocation, int $toInvoiceId, float $amountUsd): void;
+
+    /** تحرير جزء من تخصيص (المبلغ بيرجع رصيد للزبون) */
+    public function releaseAllocation(\App\Models\PaymentAllocation $allocation, float $amountUsd): void;
 }

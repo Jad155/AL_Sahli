@@ -21,7 +21,7 @@ class CustomerController extends Controller
     public function index(Request $request): AnonymousResourceCollection
     {
         return CustomerResource::collection(
-            $this->service->list($request->query('search'), $this->perPage($request))
+            $this->service->list($request->query('search'), $request->query('role'), $this->perPage($request))
         );
     }
 

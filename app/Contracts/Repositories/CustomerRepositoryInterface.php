@@ -7,7 +7,10 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 interface CustomerRepositoryInterface
 {
-    public function paginate(?string $search, int $perPage): LengthAwarePaginator;
+    /** search = الاسم أو اسم المحل أو الهاتف، role = دور الزبون */
+    public function paginate(?string $search, ?string $role, int $perPage): LengthAwarePaginator;
+
+    public function find(int $id): ?Customer;
 
     public function create(array $attributes): Customer;
 

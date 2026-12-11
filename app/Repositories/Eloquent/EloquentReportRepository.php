@@ -140,8 +140,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
              COALESCE(SUM(stock_quantity <= min_stock_alert), 0) AS low_stock,
              COALESCE(SUM(stock_quantity <= 0), 0) AS out_of_stock,
              COALESCE(SUM(stock_quantity * cost_price_usd), 0) AS value_cost_usd,
-             COALESCE(SUM(stock_quantity * wholesale_price_usd), 0) AS value_wholesale_usd,
-             COALESCE(SUM(stock_quantity * retail_price_usd), 0) AS value_retail_usd'
+             COALESCE(SUM(stock_quantity * pharmacist_price_usd), 0) AS value_pharmacist_usd,
+             COALESCE(SUM(stock_quantity * public_price_usd), 0) AS value_public_usd'
         )->first();
 
         return [
@@ -150,8 +150,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
             'low_stock' => (int) $row->low_stock,
             'out_of_stock' => (int) $row->out_of_stock,
             'value_cost_usd' => (float) $row->value_cost_usd,
-            'value_wholesale_usd' => (float) $row->value_wholesale_usd,
-            'value_retail_usd' => (float) $row->value_retail_usd,
+            'value_pharmacist_usd' => (float) $row->value_pharmacist_usd,
+            'value_public_usd' => (float) $row->value_public_usd,
         ];
     }
 
@@ -163,6 +163,94 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->limit($limit)
             ->get(['id', 'name', 'barcode', 'stock_quantity', 'min_stock_alert'])
             ->toArray();
+    }
+
+    public function debtInvoices(array $filters, int $perPage): LengthAwarePaginator
+    {
+        $query = $this->debtQuery($filters)->with(['customer:id,name,shop_name,phone', 'seller:id,name']);
+
+        match ($filters['sort'] ?? 'remaining') {
+            'oldest' => $query->orderBy('finalized_at'),
+            'newest' => $query->orderByDesc('finalized_at'),
+            default => $query->orderByRaw('(adjusted_total_usd - paid_usd) DESC'),
+        };
+
+        return $query->paginate($perPage);
+    }
+
+    public function debtSummary(array $filters): array
+    {
+        $r = $this->debtQuery($filters)->toBase()->selectRaw("
+            COUNT(*) AS invoices_count,
+            COUNT(DISTINCT customer_id) AS debtors_count,
+            COUNT(CASE WHEN payment_status = 'unpaid' THEN 1 END) AS unpaid_count,
+            COUNT(CASE WHEN payment_status = 'partial' THEN 1 END) AS partial_count,
+            COALESCE(SUM(adjusted_total_usd), 0) AS total_usd,
+            COALESCE(SUM(adjusted_total_syp), 0) AS total_syp,
+            COALESCE(SUM(paid_usd), 0) AS paid_usd,
+            COALESCE(SUM(LEAST(adjusted_total_syp, paid_usd * adjusted_total_syp / NULLIF(adjusted_total_usd, 0))), 0) AS paid_syp
+        ")->first();
+
+        return [
+            'invoices_count' => (int) $r->invoices_count,
+            'debtors_count' => (int) $r->debtors_count,
+            'unpaid_count' => (int) $r->unpaid_count,
+            'partial_count' => (int) $r->partial_count,
+            'total_usd' => round((float) $r->total_usd, 4),
+            'total_syp' => round((float) $r->total_syp, 2),
+            'paid_usd' => round((float) $r->paid_usd, 4),
+            'paid_syp' => round((float) $r->paid_syp, 2),
+            'remaining_usd' => round((float) $r->total_usd - (float) $r->paid_usd, 4),
+            'remaining_syp' => round((float) $r->total_syp - (float) $r->paid_syp, 2),
+        ];
+    }
+
+    public function debtors(array $filters, int $perPage): LengthAwarePaginator
+    {
+        $query = $this->debtQuery($filters)
+            ->toBase()
+            ->join('customers', 'customers.id', '=', 'invoices.customer_id')
+            ->groupBy('invoices.customer_id', 'customers.name', 'customers.shop_name', 'customers.phone')
+            ->selectRaw("
+                invoices.customer_id,
+                customers.name AS customer_name,
+                customers.shop_name,
+                customers.phone,
+                COUNT(*) AS open_invoices,
+                COUNT(CASE WHEN invoices.payment_status = 'unpaid' THEN 1 END) AS unpaid_invoices,
+                COUNT(CASE WHEN invoices.payment_status = 'partial' THEN 1 END) AS partial_invoices,
+                SUM(invoices.adjusted_total_usd) AS total_usd,
+                SUM(invoices.adjusted_total_syp) AS total_syp,
+                SUM(invoices.paid_usd) AS paid_usd,
+                SUM(LEAST(invoices.adjusted_total_syp, invoices.paid_usd * invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0))) AS paid_syp,
+                SUM(invoices.adjusted_total_usd - invoices.paid_usd) AS remaining_usd,
+                SUM(invoices.adjusted_total_syp - LEAST(invoices.adjusted_total_syp, invoices.paid_usd * invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0))) AS remaining_syp,
+                MIN(invoices.finalized_at) AS oldest_invoice_at
+            ");
+
+        ($filters['sort'] ?? 'remaining') === 'oldest'
+            ? $query->orderBy('oldest_invoice_at')
+            : $query->orderByDesc('remaining_usd');
+
+        return $query->paginate($perPage);
+    }
+
+    /** الفواتير النهائية يلي عليها دين كامل أو دفعة جزئية */
+    private function debtQuery(array $filters): \Illuminate\Database\Eloquent\Builder
+    {
+        return Invoice::query()
+            ->where('invoices.status', InvoiceStatus::Final->value)
+            ->whereNotNull('invoices.customer_id')
+            ->whereIn('invoices.payment_status', ($filters['status'] ?? null) ? [$filters['status']] : ['unpaid', 'partial'])
+            ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('invoices.customer_id', $v))
+            ->when($filters['seller_id'] ?? null, fn ($q, $v) => $q->where('invoices.seller_id', $v))
+            ->when($filters['customer_name'] ?? null, fn ($q, $term) => $q->whereHas(
+                'customer',
+                fn ($c) => $c->where(fn ($w) => $w->where('name', 'like', "%{$term}%")->orWhere('shop_name', 'like', "%{$term}%"))
+            ))
+            ->when($filters['overdue'] ?? false, fn ($q) => $q
+                ->whereNotNull('invoices.due_date')
+                ->whereDate('invoices.due_date', '<', today()));
     }
 
     /** السطور الموحّدة (بيع + مرتجع) ضمن الفترة، باسم مستعار l */
@@ -191,6 +279,9 @@ class EloquentReportRepository implements ReportRepositoryInterface
         $returns = DB::table('invoice_return_items')
             ->join('invoice_returns', 'invoice_returns.id', '=', 'invoice_return_items.invoice_return_id')
             ->join('invoices', 'invoices.id', '=', 'invoice_returns.invoice_id')
+            // مرتجعات الفواتير المستبدلة ما بتنحسب: الفاتورة الجديدة فيها الكميات الصافية
+            ->where('invoices.status', InvoiceStatus::Final->value)
+            ->whereNull('invoices.deleted_at')
             ->selectRaw("
                 'return' AS kind,
                 invoices.id AS invoice_id,

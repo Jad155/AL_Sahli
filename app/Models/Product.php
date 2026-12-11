@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\PriceTier;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -11,19 +13,33 @@ class Product extends Model
     use SoftDeletes;
 
     protected $fillable = [
-        'name', 'barcode', 'description', 'image_path',
-        'cost_price_usd', 'wholesale_price_usd', 'retail_price_usd',
+        'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'description', 'image_path',
+        'cost_price_usd', 'student_price_usd', 'doctor_price_usd', 'pharmacist_price_usd', 'public_price_usd',
         'stock_quantity', 'min_stock_alert', 'is_active',
     ];
 
     protected function casts(): array
     {
         return [
+            'category_id' => 'integer',
             'cost_price_usd' => 'decimal:4',
-            'wholesale_price_usd' => 'decimal:4',
-            'retail_price_usd' => 'decimal:4',
+            'student_price_usd' => 'decimal:4',
+            'doctor_price_usd' => 'decimal:4',
+            'pharmacist_price_usd' => 'decimal:4',
+            'public_price_usd' => 'decimal:4',
             'is_active' => 'boolean',
         ];
+    }
+
+    /** سعر المنتج حسب دور الزبون (بالدولار) */
+    public function priceFor(PriceTier $tier): float
+    {
+        return (float) $this->{$tier->priceColumn()};
+    }
+
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(Category::class);
     }
 
     public function isLowStock(): bool

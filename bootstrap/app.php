@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureInvoiceAccess;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\FormatApiResponse;
 use App\Support\ApiResponse;
@@ -23,8 +24,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Railway/Render بيمرّروا الطلبات عبر proxy (https + IP الزبون الحقيقي)
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
+            'invoice.owner' => EnsureInvoiceAccess::class,
         ]);
 
         // كل ردود /api بالشكل {status, message, data}
@@ -38,7 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson()
         );
 
-        // كل أخطاء /api بالشكل {status:false, message, data}
+        // كل أخطاء /api بالشكل {status:false, code, message, data}
         $exceptions->render(function (Throwable $e, Request $request) {
             if (! ($request->is('api/*') || $request->expectsJson())) {
                 return null;
@@ -71,7 +76,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     $names = [
                         'Product' => 'المنتج', 'Invoice' => 'الفاتورة', 'InvoiceItem' => 'بند الفاتورة',
                         'InvoiceReturn' => 'المرتجع', 'Customer' => 'الزبون', 'User' => 'المستخدم',
-                        'Payment' => 'الدفعة', 'AiScan' => 'عملية المسح',
+                        'Payment' => 'الدفعة', 'AiScan' => 'عملية المسح', 'Category' => 'الفئة',
                     ];
                     $name = $names[class_basename($previous->getModel())] ?? 'العنصر';
 

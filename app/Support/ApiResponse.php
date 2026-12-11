@@ -7,7 +7,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * شكل موحّد لكل ردود الـ API:
- * { "status": true|false, "message": "...", "data": ... }
+ * { "status": true|false, "code": 200, "message": "...", "data": ... }
+ * code = نفس الـ HTTP status code للرد
  */
 final class ApiResponse
 {
@@ -34,6 +35,7 @@ final class ApiResponse
 
         return response()->json([
             'status' => $status,
+            'code' => $code,
             'message' => $message,
             'data' => $data,
         ], $code, [], JSON_UNESCAPED_UNICODE);
