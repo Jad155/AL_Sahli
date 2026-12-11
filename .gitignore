@@ -22,3 +22,7 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+/backup-ai-returns-*
+install-ai-returns.ps1
+files.zip
