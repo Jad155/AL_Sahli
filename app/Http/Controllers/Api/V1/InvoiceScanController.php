@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\BusinessException;
 use App\Enums\AiScanStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ConfirmScanRequest;
@@ -12,6 +13,7 @@ use App\Models\AiScan;
 use App\Models\Invoice;
 use App\Services\AiScanService;
 use App\Support\ApiResponse;
+use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
 
 class InvoiceScanController extends Controller
@@ -36,13 +38,13 @@ class InvoiceScanController extends Controller
         $data = ScanOutcomeResource::make($outcome);
 
         return match ($outcome->status) {
-            AiScanStatus::AutoAdded => ApiResponse::created(
-                $data, "تمت إضافة «{$outcome->product->name}» للفاتورة وخصم {$outcome->quantity} من المخزون."
+            AiScanStatus::AutoAdded => ApiResponse::success(
+                $data, "تمت إضافة «{$outcome->product->name}» للفاتورة وخصم {$outcome->quantity} من المخزون.", 201
             ),
             AiScanStatus::NeedsConfirmation => ApiResponse::success(
                 $data, 'لم نتأكد من الصنف، اختر الصنف الصحيح من المرشحين ثم أكّد.'
             ),
-            default => ApiResponse::error('لم يتم التعرف على الصنف في قاعدة البيانات.', 404, $data->resolve($request)),
+            default => throw new BusinessException('لم يتم التعرف على الصنف في قاعدة البيانات.', ErrorCode::PRODUCT_NOT_FOUND, 404),
         };
     }
 
@@ -56,6 +58,6 @@ class InvoiceScanController extends Controller
             $request->user()->id,
         );
 
-        return ApiResponse::created(InvoiceResource::make($invoice), 'تم تأكيد الصنف وإضافته للفاتورة.');
+        return ApiResponse::success(InvoiceResource::make($invoice), 'تم تأكيد الصنف وإضافته للفاتورة.', 201);
     }
 }

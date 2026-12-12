@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\ApiResponse;
 use App\Contracts\Repositories\PaymentRepositoryInterface;
 use App\Models\Customer;
 use App\Models\Invoice;
@@ -68,7 +69,7 @@ class PaymentQueryService
                 'total_debt' => $this->money($s['debt_usd'], $s['debt_syp']),
                 'overdue_debt' => $this->money($s['overdue_usd'], $s['overdue_syp']),
             ],
-            'debtors' => $this->payments->debtors($sort, $perPage)->through(fn ($r) => [
+            'debtors' => ApiResponse::page($this->payments->debtors($sort, $perPage)->through(fn ($r) => [
                 'customer_id' => (int) $r->customer_id,
                 'customer_name' => $r->customer_name,
                 'customer_phone' => $r->customer_phone,
@@ -76,7 +77,7 @@ class PaymentQueryService
                 'debt' => $this->money((float) $r->debt_usd, (float) $r->debt_syp),
                 'overdue_usd' => round((float) $r->overdue_usd, 2),
                 'oldest_invoice_at' => $r->oldest_invoice_at,
-            ]),
+            ])),
         ];
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePaymentRequest;
 use App\Http\Resources\PaymentResource;
@@ -10,7 +11,6 @@ use App\Services\PaymentQueryService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class CustomerAccountController extends Controller
 {
@@ -21,24 +21,22 @@ class CustomerAccountController extends Controller
 
     public function account(Customer $customer): JsonResponse
     {
-        return response()->json(['data' => $this->queries->customerAccount($customer)]);
+        return ApiResponse::success($this->queries->customerAccount($customer), ApiResponse::MSG_FETCHED);
     }
 
-    public function payments(Request $request, Customer $customer): AnonymousResourceCollection
+    public function payments(Request $request, Customer $customer): JsonResponse
     {
-        return PaymentResource::collection($this->queries->forCustomer($customer, $this->perPage($request)));
+        return ApiResponse::paginated($this->queries->forCustomer($customer, $this->perPage($request)), PaymentResource::class);
     }
 
     public function storePayment(StorePaymentRequest $request, Customer $customer): JsonResponse
     {
-        return PaymentResource::make($this->service->payOnAccount($customer, $request->toDto()))
-            ->response()
-            ->setStatusCode(201);
+        return ApiResponse::success(PaymentResource::make($this->service->payOnAccount($customer, $request->toDto())), ApiResponse::MSG_CREATED, 201);
     }
 
     /** استخدام رصيد الزبون لتسديد فواتيره المفتوحة */
     public function applyCredit(Customer $customer): JsonResponse
     {
-        return response()->json(['data' => $this->service->applyCredit($customer)]);
+        return ApiResponse::success($this->service->applyCredit($customer), ApiResponse::MSG_DONE);
     }
 }

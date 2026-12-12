@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\ApiResponse;
 use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Models\Invoice;
 use Carbon\CarbonInterface;
@@ -113,17 +114,7 @@ class ReportService
     /** نفس شكل باقي القوائم: items + pagination */
     private function paginated(LengthAwarePaginator $page): array
     {
-        return [
-            'items' => $page->items(),
-            'pagination' => [
-                'current_page' => $page->currentPage(),
-                'last_page' => $page->lastPage(),
-                'per_page' => $page->perPage(),
-                'total' => $page->total(),
-                'from' => $page->firstItem(),
-                'to' => $page->lastItem(),
-            ],
-        ];
+        return ApiResponse::page($page);
     }
 
     /** الزباين المديونين: مجموع فواتيرهم المفتوحة وقديش دافعين منها */

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\DebtListRequest;
 use App\Services\PaymentQueryService;
@@ -15,6 +16,6 @@ class DebtController extends Controller
 
     public function index(DebtListRequest $request): JsonResponse
     {
-        return response()->json($this->queries->debts($request->sort(), $this->perPage($request)));
+        return ApiResponse::success($this->queries->debts($request->sort(), $this->perPage($request)), ApiResponse::MSG_FETCHED);
     }
 }

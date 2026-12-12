@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AdjustStockRequest;
 use App\Http\Resources\StockMovementResource;
@@ -9,7 +10,6 @@ use App\Models\Product;
 use App\Services\StockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class StockController extends Controller
 {
@@ -17,18 +17,18 @@ class StockController extends Controller
         private readonly StockService $service,
     ) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
-        return StockMovementResource::collection($this->service->history(
+        return ApiResponse::paginated($this->service->history(
             $request->integer('product_id') ?: null,
             $this->perPage($request),
-        ));
+        ), StockMovementResource::class);
     }
 
     public function store(AdjustStockRequest $request, Product $product): JsonResponse
     {
         $movement = $this->service->apply($request->toDto())->load(['product', 'user']);
 
-        return StockMovementResource::make($movement)->response()->setStatusCode(201);
+        return ApiResponse::success(StockMovementResource::make($movement), ApiResponse::MSG_CREATED, 201);
     }
 }

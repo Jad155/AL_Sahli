@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\SaveCustomerRequest;
 use App\Http\Resources\CustomerResource;
@@ -9,8 +10,6 @@ use App\Models\Customer;
 use App\Services\CustomerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Http\Response;
 
 class CustomerController extends Controller
 {
@@ -18,34 +17,35 @@ class CustomerController extends Controller
         private readonly CustomerService $service,
     ) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
-        return CustomerResource::collection(
-            $this->service->list($request->query('search'), $request->query('role'), $this->perPage($request))
+        return ApiResponse::paginated(
+            $this->service->list($request->query('search'), $request->query('role'), $this->perPage($request)),
+            CustomerResource::class,
         );
     }
 
-    public function show(Customer $customer): CustomerResource
+    public function show(Customer $customer): JsonResponse
     {
-        return CustomerResource::make($customer);
+        return ApiResponse::success(CustomerResource::make($customer), ApiResponse::MSG_FETCHED);
     }
 
     public function store(SaveCustomerRequest $request): JsonResponse
     {
         $customer = $this->service->create($request->toDto(), $request->user()->id);
 
-        return CustomerResource::make($customer)->response()->setStatusCode(201);
+        return ApiResponse::success(CustomerResource::make($customer), ApiResponse::MSG_CREATED, 201);
     }
 
-    public function update(SaveCustomerRequest $request, Customer $customer): CustomerResource
+    public function update(SaveCustomerRequest $request, Customer $customer): JsonResponse
     {
-        return CustomerResource::make($this->service->update($customer, $request->toDto()));
+        return ApiResponse::success(CustomerResource::make($this->service->update($customer, $request->toDto())), ApiResponse::MSG_UPDATED);
     }
 
-    public function destroy(Customer $customer): Response
+    public function destroy(Customer $customer): JsonResponse
     {
         $this->service->delete($customer);
 
-        return response()->noContent();
+        return ApiResponse::success(null, 'تم الحذف بنجاح.');
     }
 }

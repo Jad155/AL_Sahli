@@ -11,7 +11,6 @@ use App\Services\CategoryService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class CategoryController extends Controller
 {
@@ -23,12 +22,12 @@ class CategoryController extends Controller
      * ?tree=1  => الفئات الرئيسية مع تصنيفاتها
      * ?parent_id=3 => تصنيفات فئة معينة، ?parent_id=0 => الفئات الرئيسية بس
      */
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
         $activeOnly = $request->user()->role === UserRole::Worker || $request->boolean('active_only');
 
         if ($request->boolean('tree')) {
-            return CategoryResource::collection($this->service->tree($activeOnly));
+            return ApiResponse::success(CategoryResource::collection($this->service->tree($activeOnly)), ApiResponse::MSG_FETCHED);
         }
 
         $filters = ['search' => $request->query('search'), 'active_only' => $activeOnly];
@@ -37,24 +36,22 @@ class CategoryController extends Controller
             $filters['parent_id'] = $request->integer('parent_id') ?: null;
         }
 
-        return CategoryResource::collection($this->service->list($filters));
+        return ApiResponse::success(CategoryResource::collection($this->service->list($filters)), ApiResponse::MSG_FETCHED);
     }
 
-    public function show(Category $category): CategoryResource
+    public function show(Category $category): JsonResponse
     {
-        return CategoryResource::make($this->service->show($category));
+        return ApiResponse::success(CategoryResource::make($this->service->show($category)), ApiResponse::MSG_FETCHED);
     }
 
     public function store(SaveCategoryRequest $request): JsonResponse
     {
-        return CategoryResource::make($this->service->create($request->toDto()))
-            ->response()
-            ->setStatusCode(201);
+        return ApiResponse::success(CategoryResource::make($this->service->create($request->toDto())), ApiResponse::MSG_CREATED, 201);
     }
 
-    public function update(SaveCategoryRequest $request, Category $category): CategoryResource
+    public function update(SaveCategoryRequest $request, Category $category): JsonResponse
     {
-        return CategoryResource::make($this->service->update($category, $request->toDto()));
+        return ApiResponse::success(CategoryResource::make($this->service->update($category, $request->toDto())), ApiResponse::MSG_UPDATED);
     }
 
     public function destroy(Category $category): JsonResponse

@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Exceptions\BusinessException;
+use App\Support\ErrorCode;
 use App\Contracts\Repositories\CustomerRepositoryInterface;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
@@ -29,7 +31,6 @@ use App\Support\SypRounding;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class InvoiceService
 {
@@ -57,7 +58,7 @@ class InvoiceService
     public function findByNumber(string $number, User $viewer): Invoice
     {
         $invoice = $this->invoices->findByNumber($number)
-            ?? throw new NotFoundHttpException('لا يوجد فاتورة بهالرقم.');
+            ?? throw new BusinessException('لا يوجد فاتورة بهالرقم.', ErrorCode::NOT_FOUND, 404);
 
         $this->assertCanView($invoice, $viewer);
 
@@ -101,15 +102,20 @@ class InvoiceService
                 $data->customerId, $data->sellerId, $data->priceTier, $data->notes
             ));
 
-            foreach ($data->items as $item) {
-                $invoice = $this->addItem($invoice, new AddInvoiceItemData(
-                    productId: $item->productId,
-                    barcode: null,
-                    quantity: $item->quantity,
-                    adjustedUnitPrice: $item->adjustedUnitPrice,
-                    currency: $data->currency,
-                    actorId: $data->sellerId,
-                ));
+            foreach (array_values($data->items) as $index => $item) {
+                try {
+                    $invoice = $this->addItem($invoice, new AddInvoiceItemData(
+                        productId: $item->productId,
+                        barcode: null,
+                        quantity: $item->quantity,
+                        adjustedUnitPrice: $item->adjustedUnitPrice,
+                        currency: $data->currency,
+                        actorId: $data->sellerId,
+                    ));
+                } catch (BusinessException $e) {
+                    // الخطأ على بند معيّن => المفتاح items.{index}.quantity / items.{index}.adjusted_unit_price
+                    throw $e->withFieldPrefix("items.{$index}");
+                }
             }
 
             return $this->finalize($invoice, $data->payment, $data->sellerId);
@@ -133,6 +139,10 @@ class InvoiceService
             $adjusted = $data->adjustedUnitPrice === null
                 ? null
                 : $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, (float) $invoice->exchange_rate);
+
+            if ($adjusted !== null) {
+                $this->assertNotBelowCost($adjusted, (float) $product->cost_price_usd, $data->actorId, 'adjusted_unit_price');
+            }
 
             $existing = $this->invoices->findItemByProduct($invoice, $product->id);
 
@@ -181,6 +191,10 @@ class InvoiceService
             if ($data->adjustedUnitPrice !== null) {
                 $changes['adjusted_unit_price_usd'] = $this->converter->toUsd(
                     $data->adjustedUnitPrice, $data->currency, (float) $invoice->exchange_rate
+                );
+
+                $this->assertNotBelowCost(
+                    $changes['adjusted_unit_price_usd'], (float) $item->cost_price_usd, $data->actorId, 'adjusted_unit_price'
                 );
             }
 
@@ -252,7 +266,7 @@ class InvoiceService
     {
         return $this->db->transaction(function () use ($invoice, $plan, $actorId) {
             if ($invoice->status !== InvoiceStatus::Draft) {
-                throw ValidationException::withMessages(['invoice' => 'يمكن إنهاء المسودات فقط.']);
+                throw new BusinessException('يمكن إنهاء المسودات فقط.', ErrorCode::DRAFT_NOT_FOUND, 404);
             }
 
             if ($invoice->items()->doesntExist()) {
@@ -279,11 +293,11 @@ class InvoiceService
     }
 
     /** تعديل الأسعار المعدّلة فقط. جدول المنتجات لا يُمسّ أبداً. */
-    public function adjustPrices(Invoice $invoice, AdjustInvoicePricesData $data): Invoice
+    public function adjustPrices(Invoice $invoice, AdjustInvoicePricesData $data, User $actor): Invoice
     {
         $this->ensureEditable($invoice);
 
-        return $this->db->transaction(function () use ($invoice, $data) {
+        return $this->db->transaction(function () use ($invoice, $data, $actor) {
             $invoice->load('items');
             $rate = (float) $invoice->exchange_rate;
 
@@ -297,8 +311,12 @@ class InvoiceService
                     ]);
                 }
 
+                $priceUsd = $this->converter->toUsd($price, $data->currency, $rate);
+                $field = 'items.'.array_search($itemId, array_keys($data->prices), true).'.adjusted_unit_price';
+                $this->assertNotBelowCost($priceUsd, (float) $item->cost_price_usd, $actor, $field);
+
                 $this->invoices->updateItem($item, [
-                    'adjusted_unit_price_usd' => $this->converter->toUsd($price, $data->currency, $rate),
+                    'adjusted_unit_price_usd' => $priceUsd,
                 ]);
             }
 
@@ -353,9 +371,12 @@ class InvoiceService
     private function resolvePayment(Invoice $invoice, PaymentPlanData $plan, float $total, float $rate, int $actorId): ?PaymentData
     {
         if ($plan->mode !== PaymentMode::Full && $invoice->customer_id === null) {
-            throw ValidationException::withMessages([
-                'customer_id' => 'اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.',
-            ]);
+            throw new BusinessException(
+                'اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.',
+                ErrorCode::CUSTOMER_REQUIRED,
+                422,
+                ['customer_id' => ['اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.']],
+            );
         }
 
         if ($plan->mode === PaymentMode::Debt) {
@@ -393,7 +414,7 @@ class InvoiceService
 
         if ($data->barcode !== null) {
             return $this->products->findByBarcode($data->barcode)
-                ?? throw new NotFoundHttpException('لا يوجد منتج بهذا الباركود.');
+                ?? throw new BusinessException('لا يوجد منتج بهذا الباركود.', ErrorCode::PRODUCT_NOT_FOUND, 404);
         }
 
         throw ValidationException::withMessages(['product_id' => 'حدد product_id أو barcode.']);
@@ -448,9 +469,10 @@ class InvoiceService
         $status = $isFinal ? PaymentStatus::resolve($adjusted, $paid) : PaymentStatus::Unpaid;
 
         if ($isFinal && $invoice->customer_id === null && $status !== PaymentStatus::Paid) {
-            throw ValidationException::withMessages([
-                'invoice' => 'هذا التعديل يترك مبلغاً غير مدفوع على فاتورة بلا زبون. اربطها بزبون أولاً.',
-            ]);
+            throw new BusinessException(
+                'هذا التعديل يترك مبلغاً غير مدفوع على فاتورة بلا زبون. اربطها بزبون أولاً.',
+                ErrorCode::CUSTOMER_REQUIRED,
+            );
         }
 
         $this->invoices->update($invoice, [
@@ -496,6 +518,27 @@ class InvoiceService
         }
 
         return $this->recalculate($invoice);
+    }
+
+    /**
+     * سعر البيع أقل من سعر التكلفة: مسموح للسوبر أدمن بس.
+     * الرسالة بدون أي رقم (ما منكشف التكلفة للوركر).
+     */
+    private function assertNotBelowCost(float $priceUsd, float $costUsd, User|int $actor, string $field): void
+    {
+        if ($priceUsd >= $costUsd - 0.00005) {
+            return;
+        }
+
+        $user = $actor instanceof User ? $actor : User::query()->find($actor);
+
+        if ($user?->role->canSellBelowCost()) {
+            return;
+        }
+
+        $message = 'السعر أقل من سعر التكلفة، وما عندك صلاحية تبيع بأقل من التكلفة.';
+
+        throw new BusinessException($message, ErrorCode::BELOW_COST, 422, [$field => [$message]]);
     }
 
     private function assertSellable(Product $product): void

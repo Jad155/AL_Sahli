@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
+use App\Support\ErrorCode;
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\UserRepositoryInterface;
 use App\DTOs\AuthenticatedUserData;
 use App\DTOs\LoginData;
 use App\Models\User;
-use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
@@ -21,7 +22,7 @@ class AuthService
         $user = $this->users->findByEmail($data->email);
 
         if ($user === null || ! Hash::check($data->password, $user->password)) {
-            throw new AuthenticationException('بيانات الدخول غير صحيحة.');
+            throw new BusinessException('بيانات الدخول غير صحيحة.', ErrorCode::INVALID_CREDENTIALS, 401);
         }
 
         if (! $user->is_active) {

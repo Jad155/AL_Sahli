@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ReportRangeRequest;
 use App\Http\Requests\StorePaymentRequest;
@@ -13,7 +14,6 @@ use App\Services\PaymentQueryService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class PaymentController extends Controller
 {
@@ -22,30 +22,29 @@ class PaymentController extends Controller
         private readonly PaymentQueryService $queries,
     ) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
-        return PaymentResource::collection($this->queries->list(
+        return ApiResponse::paginated($this->queries->list(
             $request->only(['customer_id', 'method', 'date_from', 'date_to', 'voided']),
             $this->perPage($request),
-        ));
+        ), PaymentResource::class);
     }
 
     public function summary(ReportRangeRequest $request): JsonResponse
     {
-        return response()->json(['data' => $this->queries->collections($request->from(), $request->to())]);
+        return ApiResponse::success($this->queries->collections($request->from(), $request->to()), ApiResponse::MSG_FETCHED);
     }
 
     public function storeForInvoice(StorePaymentRequest $request, Invoice $invoice): JsonResponse
     {
-        return PaymentResource::make($this->service->payInvoice($invoice, $request->toDto()))
-            ->response()
-            ->setStatusCode(201);
+        return ApiResponse::success(PaymentResource::make($this->service->payInvoice($invoice, $request->toDto())), ApiResponse::MSG_CREATED, 201);
     }
 
-    public function void(VoidPaymentRequest $request, Payment $payment): PaymentResource
+    public function void(VoidPaymentRequest $request, Payment $payment): JsonResponse
     {
-        return PaymentResource::make(
-            $this->service->void($payment, $request->validated('reason'), $request->user()->id)
+        return ApiResponse::success(
+            PaymentResource::make($this->service->void($payment, $request->validated('reason'), $request->user()->id)),
+            ApiResponse::MSG_DONE,
         );
     }
 }

@@ -29,10 +29,10 @@ class InvoiceReissueController extends Controller
         $return = $this->service->returnItem($invoice, $item, $request->quantity(), $request->restock(), $request->base());
         $item->refresh();
 
-        return ApiResponse::created([
+        return ApiResponse::success([
             'return' => InvoiceReturnResource::make($return)->resolve($request),
             'invoice' => InvoiceResource::make($this->invoices->show($invoice->refresh()))->resolve($request),
-        ], "رجع {$return->items->sum('quantity')} من «{$item->product_name}» عالمخزون. لما تخلص اطلب الفاتورة الجديدة.");
+        ], "رجع {$return->items->sum('quantity')} من «{$item->product_name}» عالمخزون. لما تخلص اطلب الفاتورة الجديدة.", 201);
     }
 
     /** الزبون خلص: إلغاء القديمة وإصدار فاتورة جديدة بالعناصر الباقية (بدون تنقيص المخزون) */
@@ -44,7 +44,7 @@ class InvoiceReissueController extends Controller
             ? "الزبون رجّع كل العناصر، انلغت الفاتورة {$result->invoice_number}."
             : "انلغت الفاتورة {$invoice->invoice_number} وطلعت الفاتورة الجديدة {$result->invoice_number}.";
 
-        return ApiResponse::created(InvoiceResource::make($result), $message);
+        return ApiResponse::success(InvoiceResource::make($result), $message, 201);
     }
 
     /** تسديد الباقي من الدين وطباعة فاتورة جديدة (بدون تنقيص المخزون) */
@@ -52,9 +52,10 @@ class InvoiceReissueController extends Controller
     {
         $new = $this->service->settle($invoice, $request->toDto());
 
-        return ApiResponse::created(
+        return ApiResponse::success(
             InvoiceResource::make($new),
-            "تم التسديد. انلغت الفاتورة {$invoice->invoice_number} وطلعت الفاتورة الجديدة {$new->invoice_number}."
+            "تم التسديد. انلغت الفاتورة {$invoice->invoice_number} وطلعت الفاتورة الجديدة {$new->invoice_number}.",
+            201,
         );
     }
 }

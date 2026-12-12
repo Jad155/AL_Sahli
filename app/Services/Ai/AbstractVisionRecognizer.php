@@ -2,11 +2,12 @@
 
 namespace App\Services\Ai;
 
+use App\Support\ErrorCode;
+use App\Exceptions\BusinessException;
 use App\Contracts\Services\ProductRecognizerInterface;
 use App\DTOs\RecognitionResult;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * المنطق المشترك لكل محركات الرؤية: بناء الطلب (الكتالوج) وقراءة الرد (JSON).
@@ -40,9 +41,10 @@ TXT;
         return $this->parse($text, $catalog);
     }
 
-    protected function unavailable(string $message = 'تعذر الاتصال بخدمة التعرف على المنتجات، حاول لاحقاً.'): HttpException
+    /** خدمة التعرف (Gemini/Ollama/Anthropic) مو متاحة => 503 service_busy */
+    protected function unavailable(string $message = 'تعذر الاتصال بخدمة التعرف على المنتجات، حاول لاحقاً.'): BusinessException
     {
-        return new HttpException(503, $message);
+        return new BusinessException($message, ErrorCode::SERVICE_BUSY, 503);
     }
 
     protected function prompt(array $catalog): string

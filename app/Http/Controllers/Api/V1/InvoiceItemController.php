@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\AddInvoiceItemRequest;
 use App\Http\Requests\UpdateInvoiceItemRequest;
@@ -20,18 +21,16 @@ class InvoiceItemController extends Controller
 
     public function store(AddInvoiceItemRequest $request, Invoice $invoice): JsonResponse
     {
-        return InvoiceResource::make($this->service->addItem($invoice, $request->toDto()))
-            ->response()
-            ->setStatusCode(201);
+        return ApiResponse::success(InvoiceResource::make($this->service->addItem($invoice, $request->toDto())), ApiResponse::MSG_CREATED, 201);
     }
 
-    public function update(UpdateInvoiceItemRequest $request, Invoice $invoice, InvoiceItem $item): InvoiceResource
+    public function update(UpdateInvoiceItemRequest $request, Invoice $invoice, InvoiceItem $item): JsonResponse
     {
-        return InvoiceResource::make($this->service->updateItem($invoice, $item, $request->toDto()));
+        return ApiResponse::success(InvoiceResource::make($this->service->updateItem($invoice, $item, $request->toDto())), ApiResponse::MSG_UPDATED);
     }
 
-    public function destroy(Request $request, Invoice $invoice, InvoiceItem $item): InvoiceResource
+    public function destroy(Request $request, Invoice $invoice, InvoiceItem $item): JsonResponse
     {
-        return InvoiceResource::make($this->service->removeItem($invoice, $item, $request->user()->id));
+        return ApiResponse::success(InvoiceResource::make($this->service->removeItem($invoice, $item, $request->user()->id)), 'تم الحذف بنجاح.');
     }
 }

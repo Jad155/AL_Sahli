@@ -8,7 +8,6 @@ use App\Http\Resources\ExchangeRateResource;
 use App\Services\ExchangeRateService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class ExchangeRateController extends Controller
 {
@@ -18,14 +17,12 @@ class ExchangeRateController extends Controller
 
     public function current(): JsonResponse
     {
-        return response()->json([
-            'data' => ['usd_to_syp' => $this->service->currentRate(), 'currency' => 'SYP'],
-        ]);
+        return ApiResponse::success(['usd_to_syp' => $this->service->currentRate(), 'currency' => 'SYP'], ApiResponse::MSG_FETCHED);
     }
 
-    public function index(): AnonymousResourceCollection
+    public function index(): JsonResponse
     {
-        return ExchangeRateResource::collection($this->service->history());
+        return ApiResponse::paginated($this->service->history(), ExchangeRateResource::class);
     }
 
     public function store(StoreExchangeRateRequest $request): JsonResponse
@@ -33,9 +30,10 @@ class ExchangeRateController extends Controller
         $rate = $this->service->update($request->toDto());
         $drafts = (int) $rate->synced_drafts;
 
-        return ApiResponse::created(
+        return ApiResponse::success(
             ExchangeRateResource::make($rate->load('setBy')),
-            "تم تحديث سعر الصرف. كل أسعار المنتجات صارت بالسعر الجديد، وتحدّثت {$drafts} فاتورة مسودة. الفواتير النهائية بتحتفظ بسعرها."
+            "تم تحديث سعر الصرف. كل أسعار المنتجات صارت بالسعر الجديد، وتحدّثت {$drafts} فاتورة مسودة. الفواتير النهائية بتحتفظ بسعرها.",
+            201,
         );
     }
 }

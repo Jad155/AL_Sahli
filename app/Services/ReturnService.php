@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Support\ErrorCode;
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\Contracts\Repositories\InvoiceReturnRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
@@ -24,7 +26,6 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class ReturnService
 {
@@ -290,7 +291,7 @@ class ReturnService
 
         if ($productId === null && $line->barcode !== null) {
             $product = $this->products->findByBarcode($line->barcode)
-                ?? throw new NotFoundHttpException("لا يوجد منتج بالباركود {$line->barcode}.");
+                ?? throw new BusinessException("لا يوجد منتج بالباركود {$line->barcode}.", ErrorCode::PRODUCT_NOT_FOUND, 404);
 
             $productId = (int) $product->id;
             $label = "«{$product->name}»";
@@ -334,13 +335,19 @@ class ReturnService
         }
 
         if ($data->overrideWindow) {
-            abort_unless($data->canOverrideWindow, 403, 'تجاوز مدة الإرجاع متاح للسوبر أدمن فقط.');
+            if (! $data->canOverrideWindow) {
+                throw new BusinessException(
+                    'تجاوز مدة الإرجاع متاح للسوبر أدمن فقط.',
+                    ErrorCode::RETURN_WINDOW_CLOSED,
+                );
+            }
 
             return true;
         }
 
-        throw ValidationException::withMessages([
-            'invoice' => "انتهت مدة الإرجاع ({$days} يوماً) بتاريخ {$deadline->toDateString()}.",
-        ]);
+        throw new BusinessException(
+            "انتهت مدة الإرجاع ({$days} يوماً) بتاريخ {$deadline->toDateString()}.",
+            ErrorCode::RETURN_WINDOW_CLOSED,
+        );
     }
 }

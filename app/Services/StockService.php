@@ -2,13 +2,14 @@
 
 namespace App\Services;
 
+use App\Support\ErrorCode;
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\Contracts\Repositories\StockMovementRepositoryInterface;
 use App\DTOs\StockChangeData;
 use App\Models\StockMovement;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
-use Illuminate\Validation\ValidationException;
 
 /**
  * الطريقة الوحيدة المعتمدة لتغيير المخزون (يدوي، فواتير، ولاحقاً الذكاء الاصطناعي).
@@ -27,9 +28,12 @@ class StockService
             $product = $this->products->findForUpdate($data->productId);
 
             if ($product->stock_quantity + $data->quantity < 0) {
-                throw ValidationException::withMessages([
-                    'quantity' => "المخزون غير كافٍ للمنتج «{$product->name}» (المتاح: {$product->stock_quantity}).",
-                ]);
+                throw new BusinessException(
+                    "المخزون غير كافٍ للمنتج «{$product->name}» (المتاح: {$product->stock_quantity}).",
+                    ErrorCode::INSUFFICIENT_STOCK,
+                    422,
+                    ['quantity' => ["المتاح: {$product->stock_quantity}"]],
+                );
             }
 
             $this->products->changeStock($product, $data->quantity);

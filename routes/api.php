@@ -54,16 +54,21 @@ Route::prefix('v1')->group(function () {
         Route::middleware('invoice.owner')->group(function () {
             Route::get('invoices/{invoice}', [InvoiceController::class, 'show']);
             Route::patch('invoices/{invoice}', [InvoiceController::class, 'update']);
-            Route::post('invoices/{invoice}/finalize', [InvoiceController::class, 'finalize']);
 
-            // بنود الفاتورة (البيع السريع)
-            Route::post('invoices/{invoice}/items', [InvoiceItemController::class, 'store']);
-            Route::patch('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'update']);
-            Route::delete('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'destroy']);
+            // روابط سلة البيع: إذا رقم الفاتورة مو موجود => error_code = draft_not_found
+            Route::name('invoices.draft.')->group(function () {
+                Route::post('invoices/{invoice}/finalize', [InvoiceController::class, 'finalize'])->name('finalize');
 
-            // إضافة صنف بالصورة أو الباركود (يُنقص المخزون)
-            Route::post('invoices/{invoice}/scan', [InvoiceScanController::class, 'store'])->middleware('throttle:30,1');
-            Route::post('invoices/{invoice}/scan/{scan}/confirm', [InvoiceScanController::class, 'confirm']);
+                // بنود الفاتورة (البيع السريع)
+                Route::post('invoices/{invoice}/items', [InvoiceItemController::class, 'store'])->name('items.store');
+                Route::patch('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'update'])->name('items.update');
+                Route::delete('invoices/{invoice}/items/{item}', [InvoiceItemController::class, 'destroy'])->name('items.destroy');
+
+                // إضافة صنف بالصورة أو الباركود (يُنقص المخزون)
+                Route::post('invoices/{invoice}/scan', [InvoiceScanController::class, 'store'])
+                    ->middleware('throttle:30,1')->name('scan');
+                Route::post('invoices/{invoice}/scan/{scan}/confirm', [InvoiceScanController::class, 'confirm'])->name('scan.confirm');
+            });
         });
     });
 

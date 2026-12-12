@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Support\ErrorCode;
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\Contracts\Services\ProductRecognizerInterface;
 use App\DTOs\ProductMatch;
@@ -10,7 +12,6 @@ use App\Models\Product;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * البحث عن منتج في قاعدة البيانات بالصورة (ذكاء اصطناعي) أو بالباركود.
@@ -42,7 +43,7 @@ class ProductLookupService
     public function byBarcode(string $barcode): ProductMatch
     {
         $product = $this->products->findByBarcode(trim($barcode))
-            ?? throw new NotFoundHttpException("لا يوجد منتج بالباركود {$barcode}.");
+            ?? throw new BusinessException("لا يوجد منتج بالباركود {$barcode}.", ErrorCode::PRODUCT_NOT_FOUND, 404);
 
         return new ProductMatch(
             method: ProductMatch::METHOD_BARCODE,

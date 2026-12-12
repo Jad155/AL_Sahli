@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
 use App\Http\Resources\UserResource;
@@ -19,25 +20,22 @@ class AuthController extends Controller
     {
         $result = $this->auth->login($request->toDto());
 
-        return response()->json([
-            'message' => 'تم تسجيل الدخول بنجاح.',
-            'data' => [
-                'token' => $result->token,
-                'token_type' => 'Bearer',
-                'user' => new UserResource($result->user),
-            ],
-        ]);
+        return ApiResponse::success([
+            'token' => $result->token,
+            'token_type' => 'Bearer',
+            'user' => UserResource::make($result->user)->resolve($request),
+        ], 'تم تسجيل الدخول بنجاح.');
     }
 
-    public function me(Request $request): UserResource
+    public function me(Request $request): JsonResponse
     {
-        return new UserResource($request->user());
+        return ApiResponse::success(UserResource::make($request->user()), ApiResponse::MSG_FETCHED);
     }
 
     public function logout(Request $request): JsonResponse
     {
         $this->auth->logout($request->user());
 
-        return response()->json(['message' => 'تم تسجيل الخروج.']);
+        return ApiResponse::success(null, 'تم تسجيل الخروج.');
     }
 }

@@ -27,6 +27,12 @@ enum UserRole: string
         return $this === self::SuperAdmin;
     }
 
+    /** البيع بسعر أقل من سعر التكلفة: السوبر أدمن بس */
+    public function canSellBelowCost(): bool
+    {
+        return $this === self::SuperAdmin;
+    }
+
     /** السوبر أدمن والأدمن بيشوفوا كل الفواتير، الوركر بس فواتيره */
     public function canViewAllInvoices(): bool
     {

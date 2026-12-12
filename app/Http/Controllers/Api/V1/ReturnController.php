@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\BusinessException;
 use App\Enums\ReturnScanStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CreateReturnRequest;
@@ -12,9 +13,9 @@ use App\Models\Invoice;
 use App\Models\InvoiceReturn;
 use App\Services\ReturnService;
 use App\Support\ApiResponse;
+use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class ReturnController extends Controller
 {
@@ -22,22 +23,22 @@ class ReturnController extends Controller
         private readonly ReturnService $service,
     ) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
-        return InvoiceReturnResource::collection($this->service->list(
+        return ApiResponse::paginated($this->service->list(
             $request->only(['invoice_id', 'customer_id', 'date_from', 'date_to']),
             $this->perPage($request),
-        ));
+        ), InvoiceReturnResource::class);
     }
 
-    public function show(InvoiceReturn $invoiceReturn): InvoiceReturnResource
+    public function show(InvoiceReturn $invoiceReturn): JsonResponse
     {
-        return InvoiceReturnResource::make($this->service->show($invoiceReturn));
+        return ApiResponse::success(InvoiceReturnResource::make($this->service->show($invoiceReturn)), ApiResponse::MSG_FETCHED);
     }
 
-    public function forInvoice(Invoice $invoice): AnonymousResourceCollection
+    public function forInvoice(Invoice $invoice): JsonResponse
     {
-        return InvoiceReturnResource::collection($this->service->forInvoice($invoice));
+        return ApiResponse::success(InvoiceReturnResource::collection($this->service->forInvoice($invoice)), ApiResponse::MSG_FETCHED);
     }
 
     /** مرتجع بـ invoice_item_id أو product_id أو barcode (JSON) */
@@ -45,9 +46,10 @@ class ReturnController extends Controller
     {
         $return = $this->service->create($invoice, $request->toDto());
 
-        return ApiResponse::created(
+        return ApiResponse::success(
             InvoiceReturnResource::make($return),
-            "تم تسجيل المرتجع {$return->return_number} وإعادة الكمية للمخزون."
+            "تم تسجيل المرتجع {$return->return_number} وإعادة الكمية للمخزون.",
+            201,
         );
     }
 
@@ -66,15 +68,13 @@ class ReturnController extends Controller
         $data = ReturnScanOutcomeResource::make($outcome);
 
         return match ($outcome->status) {
-            ReturnScanStatus::Returned => ApiResponse::created(
-                $data, "تم إرجاع {$outcome->quantity} من «{$outcome->match->product->name}» ({$outcome->return->return_number})."
+            ReturnScanStatus::Returned => ApiResponse::success(
+                $data, "تم إرجاع {$outcome->quantity} من «{$outcome->match->product->name}» ({$outcome->return->return_number}).", 201
             ),
             ReturnScanStatus::NeedsConfirmation => ApiResponse::success(
                 $data, 'لم نتأكد من الصنف، اختر البند الصحيح من candidate_items ثم أرسله إلى /returns.'
             ),
-            ReturnScanStatus::NotFound => ApiResponse::error(
-                'لم يتم التعرف على أي صنف من أصناف هذه الفاتورة في الصورة.', 404, $data->resolve($request)
-            ),
+            ReturnScanStatus::NotFound => throw new BusinessException('لم يتم التعرف على أي صنف من أصناف هذه الفاتورة في الصورة.', ErrorCode::PRODUCT_NOT_FOUND, 404),
         };
     }
 }
