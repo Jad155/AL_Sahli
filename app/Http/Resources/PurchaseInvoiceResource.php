@@ -8,8 +8,8 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * فاتورة الشراء. المبالغ (سعر الشراء والمجموع) بترجع للسوبر أدمن بس
- * (سعر التكلفة سري). الأدمن بيشوف المنتجات والكميات.
+ * فاتورة الشراء: كل سطر إلو سعر الوحدة (unit_cost) ومجموع السطر (line_total)، والفاتورة إلها المجموع (total).
+ * بيشوفها الأدمن والسوبر أدمن (يلي بيدخّلوا فواتير الشراء).
  * الليرة متل فواتير البيع: سعر الوحدة مقرّب لأقرب 10، ومجموع البند = سعر الوحدة المقرّب × الكمية.
  *
  * @mixin \App\Models\PurchaseInvoice
@@ -18,7 +18,6 @@ class PurchaseInvoiceResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $showCost = (bool) $request->user()?->role->canViewCostPrice();
         $rate = (float) $this->exchange_rate;
         $unit = fn ($usd) => $usd === null ? null : ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
         $line = fn (int $qty, $usd) => $usd === null ? null : [
@@ -38,12 +37,12 @@ class PurchaseInvoiceResource extends JsonResource
             'exchange_rate' => $rate,
             'items_count' => $this->items_count,
             'total_quantity' => $this->total_quantity,
-            'total' => $this->when($showCost, fn () => ['usd' => round((float) $this->total_usd, 4), 'syp' => (float) $this->total_syp]),
+            'total' => ['usd' => round((float) $this->total_usd, 4), 'syp' => (float) $this->total_syp],
             'notes' => $this->notes,
             'user' => $this->whenLoaded('user', fn () => $this->user ? ['id' => $this->user->id, 'name' => $this->user->name] : null),
             'cancelled_by' => $this->whenLoaded('canceller', fn () => $this->canceller ? ['id' => $this->canceller->id, 'name' => $this->canceller->name] : null),
             'cancelled_at' => $this->cancelled_at?->toIso8601String(),
-            'items' => $this->whenLoaded('items', fn () => $this->items->map(fn (PurchaseInvoiceItem $item) => array_filter([
+            'items' => $this->whenLoaded('items', fn () => $this->items->map(fn (PurchaseInvoiceItem $item) => [
                 'id' => $item->id,
                 'product_id' => $item->product_id,
                 'product_name' => $item->product_name,
@@ -51,9 +50,9 @@ class PurchaseInvoiceResource extends JsonResource
                 'barcode' => $item->relationLoaded('product') ? $item->product?->barcode : null,
                 'quantity' => $item->quantity,
                 'stock_quantity_now' => $item->relationLoaded('product') ? $item->product?->stock_quantity : null,
-                'unit_cost' => $showCost ? $unit($item->unit_cost_usd) : null,
-                'line_total' => $showCost ? $line($item->quantity, $item->unit_cost_usd) : null,
-            ], fn ($v, $k) => $showCost || ! in_array($k, ['unit_cost', 'line_total'], true), ARRAY_FILTER_USE_BOTH))->all()),
+                'unit_cost' => $unit($item->unit_cost_usd),
+                'line_total' => $line($item->quantity, $item->unit_cost_usd),
+            ])->all()),
             'created_at' => $this->created_at->toIso8601String(),
         ];
     }

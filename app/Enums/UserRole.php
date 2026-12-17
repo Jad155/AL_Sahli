@@ -42,7 +42,7 @@ enum UserRole: string
         return $this === self::SuperAdmin;
     }
 
-    /** فواتير الشراء (إدخال بضاعة للمستودع): السوبر أدمن والأدمن */
+    /** فواتير الشراء (إدخال بضاعة للمستودع، مع أسعار كل سطر والمجموع): السوبر أدمن والأدمن */
     public function canManagePurchases(): bool
     {
         return $this !== self::Worker;

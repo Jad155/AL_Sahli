@@ -9,7 +9,7 @@ final readonly class PurchaseItemData
         public ?int $productId,
         public ?string $barcode,
         public int $quantity,
-        public ?float $unitCost,    // سعر الشراء للقطعة (null = ما بيتغيّر سعر التكلفة)
+        public ?float $unitCost,    // سعر الشراء للقطعة (مطلوب بالطلب)
         public ?float $firstPrice,  // اختياري: سعر أول جديد للمنتج
         public ?float $secondPrice, // اختياري: سعر ثاني جديد للمنتج
     ) {}

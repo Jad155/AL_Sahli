@@ -171,6 +171,62 @@ class PaymentService
         );
     }
 
+    /**
+     * تغيير حالة الدفع لفاتورة (أدمن + سوبر أدمن):
+     * - paid   => بيسجّل دفعة بكل الباقي (بالدولار أو بالليرة المقرّبة)
+     * - unpaid => بيبطل الدفعات المسجّلة على هالفاتورة لحالها، فبترجع دين كامل
+     */
+    public function markInvoicePaid(Invoice $invoice, Currency $currency, PaymentMethod $method, ?string $note, int $userId): Invoice
+    {
+        $due = $this->dueUsd($invoice);
+
+        if ($due <= PaymentStatus::TOLERANCE) {
+            throw ValidationException::withMessages(['payment_status' => 'الفاتورة مدفوعة بالكامل أصلاً.']);
+        }
+
+        $amount = $currency === Currency::Syp ? round($due * $invoice->sypRate(), 2) : $due;
+
+        $this->payInvoice($invoice, new PaymentData($amount, $currency, $method, $note ?? 'تسديد كامل الباقي', $userId));
+
+        return $invoice->refresh();
+    }
+
+    public function markInvoiceUnpaid(Invoice $invoice, string $reason, int $userId): Invoice
+    {
+        return $this->db->transaction(function () use ($invoice, $reason, $userId) {
+            $invoice = $this->invoices->lockForUpdate($invoice->id);
+
+            if ($invoice->status !== InvoiceStatus::Final) {
+                throw ValidationException::withMessages(['payment_status' => 'يمكن تغيير حالة الدفع للفواتير النهائية فقط.']);
+            }
+
+            $allocations = $this->payments->realAllocationsForUpdate($invoice->id);
+
+            if ($allocations->isEmpty()) {
+                throw ValidationException::withMessages(['payment_status' => 'ما في دفعات على هالفاتورة، هي أصلاً دين.']);
+            }
+
+            $payments = Payment::query()->with('allocations')->whereIn('id', $allocations->pluck('payment_id')->unique())->get();
+
+            foreach ($payments as $payment) {
+                $onlyThisInvoice = $payment->allocations->every(fn ($a) => (int) $a->invoice_id === (int) $invoice->id);
+                $fullyAllocated = abs((float) $payment->amount_usd - (float) $payment->allocations->sum('amount_usd')) <= PaymentStatus::TOLERANCE;
+
+                if (! $onlyThisInvoice || ! $fullyAllocated) {
+                    throw ValidationException::withMessages([
+                        'payment_status' => "الدفعة رقم {$payment->id} موزّعة على فواتير تانية أو رصيد للزبون، أبطلها من قائمة الدفعات (سوبر أدمن).",
+                    ]);
+                }
+            }
+
+            foreach ($payments as $payment) {
+                $this->void($payment, $reason, $userId);
+            }
+
+            return $invoice->refresh();
+        });
+    }
+
     /** إبطال دفعة (تصحيح خطأ): تبقى في السجل وتعود الفواتير غير مسدّدة */
     public function void(Payment $payment, string $reason, int $userId): Payment
     {

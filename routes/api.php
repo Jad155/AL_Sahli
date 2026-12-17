@@ -118,6 +118,8 @@ Route::prefix('v1')->group(function () {
         Route::put('invoices/{invoice}/prices', [InvoiceController::class, 'updatePrices'])->middleware('invoice.editable');
         Route::post('invoices/{invoice}/cancel', [InvoiceController::class, 'cancel']);
         Route::post('invoices/{invoice}/payments', [PaymentController::class, 'storeForInvoice']);
+        // تغيير حالة الدفع: paid (بيسجّل دفعة بكل الباقي) أو unpaid (بيبطل دفعات هالفاتورة وبترجع دين)
+        Route::patch('invoices/{invoice}/payment-status', [PaymentController::class, 'changeInvoiceStatus']);
 
         // تسديد باقي الدين + فاتورة جديدة (بدون تنقيص المخزون)
         Route::post('invoices/{invoice}/settle', [InvoiceReissueController::class, 'settle']);

@@ -181,7 +181,7 @@ class WarehouseRulesTest extends ApiTestCase
 
     // 6) فواتير الشراء
 
-    public function test_admin_creates_purchase_invoice_and_stock_increases_without_seeing_costs(): void
+    public function test_admin_creates_purchase_invoice_with_line_prices_and_total(): void
     {
         $product = $this->product();
         $before = $product->stock_quantity;
@@ -199,8 +199,10 @@ class WarehouseRulesTest extends ApiTestCase
         $response->assertJsonPath('data.status', 'final');
         $response->assertJsonPath('data.total_quantity', 55);
         $this->assertStringStartsWith('PUR-', $response->json('data.purchase_number'));
-        $this->assertArrayNotHasKey('total', $response->json('data'));
-        $this->assertArrayNotHasKey('unit_cost', $response->json('data.items.0'));
+        $response->assertJsonPath('data.total.usd', 75);
+        $response->assertJsonPath('data.items.0.unit_cost.usd', 0.5);
+        $response->assertJsonPath('data.items.0.line_total.usd', 25);
+        $response->assertJsonPath('data.items.1.line_total.usd', 50);
 
         $product->refresh();
         $this->assertSame($before + 50, $product->stock_quantity);
@@ -216,7 +218,7 @@ class WarehouseRulesTest extends ApiTestCase
             'purchase_invoice_id' => $response->json('data.id'),
         ]);
 
-        // السوبر أدمن بيشوف المبالغ
+        // السوبر أدمن نفس الشي
         $super = $this->actingAsUser($this->superAdmin())->getJson('/api/v1/purchases/'.$response->json('data.id'));
         $super->assertJsonPath('data.total.usd', 75);
         $super->assertJsonPath('data.items.0.unit_cost.usd', 0.5);
@@ -248,12 +250,12 @@ class WarehouseRulesTest extends ApiTestCase
         $this->actingAsUser($this->worker());
         $this->assertEnvelope($this->getJson('/api/v1/purchases'), false, 403, 'forbidden');
         $this->assertEnvelope(
-            $this->postJson('/api/v1/purchases', ['items' => [['product_id' => 1, 'quantity' => 1]]]),
+            $this->postJson('/api/v1/purchases', ['items' => [['product_id' => 1, 'quantity' => 1, 'unit_cost' => 1]]]),
             false, 403, 'forbidden'
         );
 
         $id = $this->actingAsUser($this->admin())->postJson('/api/v1/purchases', [
-            'items' => [['product_id' => $this->product()->id, 'quantity' => 1]],
+            'items' => [['product_id' => $this->product()->id, 'quantity' => 1, 'unit_cost' => 1]],
         ])->json('data.id');
 
         $this->assertEnvelope($this->postJson("/api/v1/purchases/{$id}/cancel"), false, 403, 'forbidden');
@@ -285,7 +287,11 @@ class WarehouseRulesTest extends ApiTestCase
         $response = $this->actingAsUser($this->admin())->postJson('/api/v1/purchases', ['items' => []]);
         $this->assertEnvelope($response, false, 422, 'validation_failed');
 
-        $response = $this->postJson('/api/v1/purchases', ['items' => [['barcode' => '0000000', 'quantity' => 1]]]);
+        $response = $this->postJson('/api/v1/purchases', ['items' => [['product_id' => 1, 'quantity' => 1]]]);
+        $this->assertEnvelope($response, false, 422, 'validation_failed');
+        $response->assertJsonPath('data.errors', ['items.0.unit_cost' => ['سعر الشراء مطلوب لكل سطر.']]);
+
+        $response = $this->postJson('/api/v1/purchases', ['items' => [['barcode' => '0000000', 'quantity' => 1, 'unit_cost' => 2]]]);
         $this->assertEnvelope($response, false, 404, 'product_not_found');
         $response->assertJsonPath('data.errors', ['items.0.barcode' => ['لا يوجد منتج بهذا الباركود. ضيف المنتج أولاً.']]);
     }
@@ -333,5 +339,53 @@ class WarehouseRulesTest extends ApiTestCase
             $this->assertEnvelope($this->patchJson("/api/v1/invoices/{$draft}/items/{$itemId}", ['quantity' => 2]), true, 200);
             $this->assertEnvelope($this->patchJson("/api/v1/invoices/{$draft}", ['notes' => 'سلة']), true, 200);
         }
+    }
+
+    // 8) تغيير حالة الدفع (أدمن + سوبر أدمن)
+
+    public function test_admin_marks_debt_invoice_paid_then_back_to_debt(): void
+    {
+        $invoice = $this->finalInvoiceWithIncrease('debt', Customer::firstOrFail()->id);
+        $this->assertSame('unpaid', $invoice->payment_status->value);
+
+        $response = $this->actingAsUser($this->admin())
+            ->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'paid', 'currency' => 'syp']);
+        $this->assertEnvelope($response, true, 200);
+        $response->assertJsonPath('data.payment.status', 'paid');
+        $response->assertJsonPath('data.payment.due.syp', 0);
+
+        $again = $this->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'paid']);
+        $this->assertEnvelope($again, false, 422, 'validation_failed');
+
+        $response = $this->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'unpaid', 'reason' => 'غلط']);
+        $this->assertEnvelope($response, true, 200);
+        $response->assertJsonPath('data.payment.status', 'unpaid');
+        $this->assertSame(0.0, (float) $invoice->fresh()->paid_usd);
+    }
+
+    public function test_worker_cannot_change_payment_status(): void
+    {
+        $invoice = $this->finalInvoiceWithIncrease('debt', Customer::firstOrFail()->id);
+        $invoice->update(['seller_id' => $this->worker()->id]);
+
+        $response = $this->actingAsUser($this->worker())
+            ->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'paid']);
+        $this->assertEnvelope($response, false, 403, 'forbidden');
+    }
+
+    public function test_unpaid_refuses_payment_shared_with_other_invoices(): void
+    {
+        $customer = Customer::firstOrFail();
+        $a = $this->finalInvoiceWithIncrease('debt', $customer->id);
+        $b = $this->finalInvoiceWithIncrease('debt', $customer->id);
+
+        // دفعة على حساب الزبون بتتوزع على أكتر من فاتورة
+        $this->actingAsUser($this->admin())->postJson("/api/v1/customers/{$customer->id}/payments", [
+            'amount' => (float) $a->adjusted_total_usd + (float) $b->adjusted_total_usd + 100,
+        ])->assertCreated();
+
+        $response = $this->patchJson("/api/v1/invoices/{$a->id}/payment-status", ['payment_status' => 'unpaid']);
+        $this->assertEnvelope($response, false, 422, 'validation_failed');
+        $this->assertStringContainsString('موزّعة على فواتير تانية', $response->json('message'));
     }
 }

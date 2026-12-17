@@ -18,7 +18,7 @@ use Illuminate\Validation\Rule;
  *   "update_cost_price": true,                       // سعر الشراء بيصير سعر التكلفة بالمنتج (الافتراضي true)
  *   "notes": "...",
  *   "items": [
- *     {"product_id": 5, "quantity": 100, "unit_cost": 0.55},
+ *     {"product_id": 5, "quantity": 100, "unit_cost": 0.55},   // unit_cost مطلوب: سعر القطعة بهالسطر
  *     {"barcode": "6291000000103", "quantity": 20, "unit_cost": 0.6, "first_price": 1, "second_price": 0.8}
  *   ]
  * }
@@ -48,7 +48,7 @@ class StorePurchaseInvoiceRequest extends FormRequest
             ],
             'items.*.barcode' => ['required_without:items.*.product_id', 'nullable', 'string', 'max:64'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
-            'items.*.unit_cost' => $price,
+            'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:9999999999'], // سعر الوحدة لكل سطر
             'items.*.first_price' => $price,
             'items.*.second_price' => $price,
         ];
@@ -64,6 +64,7 @@ class StorePurchaseInvoiceRequest extends FormRequest
             'items.*.product_id.exists' => 'المنتج غير موجود.',
             'items.*.quantity.required' => 'الكمية مطلوبة.',
             'items.*.quantity.min' => 'الكمية لازم تكون 1 على الأقل.',
+            'items.*.unit_cost.required' => 'سعر الشراء مطلوب لكل سطر.',
             'purchased_at.before_or_equal' => 'تاريخ الشراء ما بيصير يكون بالمستقبل.',
         ];
     }
