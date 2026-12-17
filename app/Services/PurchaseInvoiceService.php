@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Services;
+
+use App\Contracts\Repositories\ProductRepositoryInterface;
+use App\Contracts\Repositories\PurchaseInvoiceRepositoryInterface;
+use App\DTOs\CreatePurchaseInvoiceData;
+use App\DTOs\PurchaseItemData;
+use App\DTOs\StockChangeData;
+use App\Enums\PurchaseInvoiceStatus;
+use App\Enums\StockMovementType;
+use App\Enums\StockSource;
+use App\Exceptions\BusinessException;
+use App\Models\Product;
+use App\Models\PurchaseInvoice;
+use App\Models\PurchaseInvoiceItem;
+use App\Support\ErrorCode;
+use App\Support\SypRounding;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * فواتير الشراء: جبت بضاعة وبدك تدخّلها عالمستودع.
+ * - كل بند بيزيد مخزون المنتج (حركة مخزون purchase مربوطة بفاتورة الشراء).
+ * - إذا انكتب سعر الشراء للقطعة ومفعّل update_cost_price: سعر التكلفة بالمنتج بيصير هالسعر.
+ * - إذا انكتب first_price أو second_price بالبند: بيتحدّث سعر البيع بالمنتج.
+ * - الإلغاء (سوبر أدمن): بينقّص المخزون يلي انضاف، وبيرجّع سعر التكلفة القديم إذا ما حدا غيّرو بعدها.
+ */
+class PurchaseInvoiceService
+{
+    public function __construct(
+        private readonly PurchaseInvoiceRepositoryInterface $purchases,
+        private readonly ProductRepositoryInterface $products,
+        private readonly StockService $stock,
+        private readonly CurrencyConverter $converter,
+        private readonly ConnectionInterface $db,
+    ) {}
+
+    public function list(array $filters, int $perPage): LengthAwarePaginator
+    {
+        return $this->purchases->paginate($filters, $perPage);
+    }
+
+    public function show(PurchaseInvoice $purchase): PurchaseInvoice
+    {
+        return $this->purchases->loadDetails($purchase);
+    }
+
+    public function create(CreatePurchaseInvoiceData $data): PurchaseInvoice
+    {
+        return $this->db->transaction(function () use ($data) {
+            $rate = $this->converter->rate();
+
+            $purchase = $this->purchases->create([
+                'supplier_name' => $data->supplierName,
+                'supplier_invoice_number' => $data->supplierInvoiceNumber,
+                'user_id' => $data->actorId,
+                'exchange_rate' => $rate,
+                'currency' => $data->currency,
+                'status' => PurchaseInvoiceStatus::Final,
+                'purchased_at' => $data->purchasedAt,
+                'notes' => $data->notes,
+            ]);
+
+            $totalUsd = 0.0;
+            $totalSyp = 0.0;
+            $totalQty = 0;
+
+            foreach (array_values($data->items) as $index => $item) {
+                try {
+                    $product = $this->resolveProduct($item);
+                } catch (BusinessException $e) {
+                    throw $e->withFieldPrefix("items.{$index}");
+                }
+
+                $unitCostUsd = $item->unitCost === null ? null : $this->converter->toUsd($item->unitCost, $data->currency, $rate);
+                $lineUsd = $unitCostUsd === null ? 0.0 : round($unitCostUsd * $item->quantity, 4);
+
+                $this->purchases->createItem($purchase, [
+                    'product_id' => $product->id,
+                    'product_name' => $product->name,
+                    'quantity' => $item->quantity,
+                    'unit_cost_usd' => $unitCostUsd,
+                    'line_total_usd' => $lineUsd,
+                    'previous_cost_price_usd' => (float) $product->cost_price_usd,
+                ]);
+
+                $this->stock->apply(new StockChangeData(
+                    productId: $product->id,
+                    quantity: $item->quantity,
+                    type: StockMovementType::Purchase,
+                    source: StockSource::Purchase,
+                    userId: $data->actorId,
+                    note: "فاتورة شراء {$purchase->purchase_number}",
+                    purchaseInvoiceId: $purchase->id,
+                ));
+
+                $this->updateProductPrices($product, $item, $unitCostUsd, $data, $rate);
+
+                $totalUsd += $lineUsd;
+                $totalSyp += $unitCostUsd === null ? 0.0 : $item->quantity * SypRounding::unitPrice($unitCostUsd, $rate);
+                $totalQty += $item->quantity;
+            }
+
+            $this->purchases->update($purchase, [
+                'total_usd' => round($totalUsd, 4),
+                'total_syp' => round($totalSyp, 2), // مجموع أسعار الوحدات المقرّبة (متل فواتير البيع)
+                'items_count' => count($data->items),
+                'total_quantity' => $totalQty,
+            ]);
+
+            return $this->purchases->loadDetails($purchase->refresh());
+        });
+    }
+
+    /** إلغاء فاتورة شراء (سوبر أدمن): بيشيل الكميات يلي انضافت من المخزون */
+    public function cancel(PurchaseInvoice $purchase, int $actorId): PurchaseInvoice
+    {
+        return $this->db->transaction(function () use ($purchase, $actorId) {
+            $purchase = $this->purchases->lockForUpdate($purchase->id);
+
+            if ($purchase->status === PurchaseInvoiceStatus::Cancelled) {
+                throw ValidationException::withMessages(['purchase' => 'فاتورة الشراء ملغاة من قبل.']);
+            }
+
+            $purchase->load('items');
+
+            /** @var PurchaseInvoiceItem $item */
+            foreach ($purchase->items->reverse() as $item) { // بالعكس: إذا المنتج مكرر بيرجع لأقدم سعر
+                // إذا انباعت البضاعة وما ضل مخزون كافي => insufficient_stock وما بيتغيّر شي
+                $this->stock->apply(new StockChangeData(
+                    productId: $item->product_id,
+                    quantity: -$item->quantity,
+                    type: StockMovementType::Adjustment,
+                    source: StockSource::Purchase,
+                    userId: $actorId,
+                    note: "إلغاء فاتورة شراء {$purchase->purchase_number}",
+                    purchaseInvoiceId: $purchase->id,
+                ));
+
+                // رجّع سعر التكلفة القديم بس إذا لسا سعر التكلفة هو يلي حطّتو هالفاتورة
+                $product = $this->products->find($item->product_id);
+                if ($item->unit_cost_usd !== null
+                    && $item->previous_cost_price_usd !== null
+                    && abs((float) $product->cost_price_usd - (float) $item->unit_cost_usd) < 0.00005) {
+                    $this->products->update($product, ['cost_price_usd' => (float) $item->previous_cost_price_usd]);
+                }
+            }
+
+            $this->purchases->update($purchase, [
+                'status' => PurchaseInvoiceStatus::Cancelled,
+                'cancelled_by' => $actorId,
+                'cancelled_at' => now(),
+            ]);
+
+            return $this->purchases->loadDetails($purchase);
+        });
+    }
+
+    private function resolveProduct(PurchaseItemData $item): Product
+    {
+        if ($item->productId !== null) {
+            return $this->products->find($item->productId);
+        }
+
+        if ($item->barcode !== null) {
+            return $this->products->findByBarcode($item->barcode)
+                ?? throw new BusinessException(
+                    'لا يوجد منتج بهذا الباركود. ضيف المنتج أولاً.',
+                    ErrorCode::PRODUCT_NOT_FOUND,
+                    404,
+                    ['barcode' => ['لا يوجد منتج بهذا الباركود. ضيف المنتج أولاً.']],
+                );
+        }
+
+        throw ValidationException::withMessages(['product_id' => 'حدد product_id أو barcode.']);
+    }
+
+    private function updateProductPrices(Product $product, PurchaseItemData $item, ?float $unitCostUsd, CreatePurchaseInvoiceData $data, float $rate): void
+    {
+        $changes = [];
+
+        if ($unitCostUsd !== null && $data->updateCostPrice) {
+            $changes['cost_price_usd'] = $unitCostUsd;
+        }
+
+        if ($item->firstPrice !== null) {
+            $changes['first_price_usd'] = $this->converter->toUsd($item->firstPrice, $data->currency, $rate);
+        }
+
+        if ($item->secondPrice !== null) {
+            $changes['second_price_usd'] = $this->converter->toUsd($item->secondPrice, $data->currency, $rate);
+        }
+
+        if ($changes !== []) {
+            $this->products->update($this->products->find($product->id), $changes);
+        }
+    }
+}

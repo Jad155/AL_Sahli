@@ -10,6 +10,7 @@ use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\Contracts\Repositories\InvoiceReturnRepositoryInterface;
 use App\Contracts\Repositories\PaymentRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
+use App\Contracts\Repositories\PurchaseInvoiceRepositoryInterface;
 use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Contracts\Repositories\StockMovementRepositoryInterface;
 use App\Contracts\Repositories\UserRepositoryInterface;
@@ -23,6 +24,7 @@ use App\Repositories\Eloquent\EloquentInvoiceRepository;
 use App\Repositories\Eloquent\EloquentInvoiceReturnRepository;
 use App\Repositories\Eloquent\EloquentPaymentRepository;
 use App\Repositories\Eloquent\EloquentProductRepository;
+use App\Repositories\Eloquent\EloquentPurchaseInvoiceRepository;
 use App\Repositories\Eloquent\EloquentReportRepository;
 use App\Repositories\Eloquent\EloquentStockMovementRepository;
 use App\Repositories\Eloquent\EloquentUserRepository;
@@ -47,6 +49,7 @@ class RepositoryServiceProvider extends ServiceProvider
         $this->app->bind(PaymentRepositoryInterface::class, EloquentPaymentRepository::class);
         $this->app->bind(AiScanRepositoryInterface::class, EloquentAiScanRepository::class);
         $this->app->bind(ReportRepositoryInterface::class, EloquentReportRepository::class);
+        $this->app->bind(PurchaseInvoiceRepositoryInterface::class, EloquentPurchaseInvoiceRepository::class);
 
         // محرك الذكاء الاصطناعي حسب AI_DRIVER في .env (gemini مجاني افتراضياً)
         $this->app->bind(ProductRecognizerInterface::class, fn ($app) => $app->make(

@@ -15,10 +15,8 @@ final readonly class ProductData
         public ?string $barcode,
         public ?string $description,
         public float $costPriceUsd,       // السعر يلي جايبو فيه
-        public float $studentPriceUsd,    // سعر الطالب
-        public float $doctorPriceUsd,     // سعر الطبيب
-        public float $pharmacistPriceUsd, // سعر الصيدلي
-        public float $publicPriceUsd,     // سعر العموم
+        public float $firstPriceUsd,      // السعر الأول
+        public float $secondPriceUsd,     // السعر الثاني
         public int $minStockAlert,
         public bool $isActive,
         public int $initialStock = 0,
@@ -35,10 +33,8 @@ final readonly class ProductData
             'barcode' => $this->barcode,
             'description' => $this->description,
             'cost_price_usd' => $this->costPriceUsd,
-            'student_price_usd' => $this->studentPriceUsd,
-            'doctor_price_usd' => $this->doctorPriceUsd,
-            'pharmacist_price_usd' => $this->pharmacistPriceUsd,
-            'public_price_usd' => $this->publicPriceUsd,
+            'first_price_usd' => $this->firstPriceUsd,
+            'second_price_usd' => $this->secondPriceUsd,
             'min_stock_alert' => $this->minStockAlert,
             'is_active' => $this->isActive,
         ];

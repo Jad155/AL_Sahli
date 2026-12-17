@@ -48,7 +48,7 @@ class DemoInvoiceSeeder extends Seeder
             $invoice = $invoices->create(new CreateInvoiceData(
                 customerId: $customerId,
                 sellerId: $seller,
-                priceTier: null, // حسب دور الزبون
+                priceTier: null, // حسب فئة سعر الزبون
                 currency: $currency,
                 notes: self::MARK,
                 items: array_map(fn ($i) => new InvoiceItemData($product($i[0]), $i[1], $i[2] ?? null), $items),

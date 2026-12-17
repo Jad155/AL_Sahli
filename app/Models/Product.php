@@ -15,7 +15,7 @@ class Product extends Model
 
     protected $fillable = [
         'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'description', 'image_path',
-        'cost_price_usd', 'student_price_usd', 'doctor_price_usd', 'pharmacist_price_usd', 'public_price_usd',
+        'cost_price_usd', 'first_price_usd', 'second_price_usd',
         'stock_quantity', 'min_stock_alert', 'is_active',
     ];
 
@@ -38,15 +38,13 @@ class Product extends Model
         return [
             'category_id' => 'integer',
             'cost_price_usd' => 'decimal:4',
-            'student_price_usd' => 'decimal:4',
-            'doctor_price_usd' => 'decimal:4',
-            'pharmacist_price_usd' => 'decimal:4',
-            'public_price_usd' => 'decimal:4',
+            'first_price_usd' => 'decimal:4',
+            'second_price_usd' => 'decimal:4',
             'is_active' => 'boolean',
         ];
     }
 
-    /** سعر المنتج حسب دور الزبون (بالدولار) */
+    /** سعر المنتج حسب فئة السعر (أول/ثاني) بالدولار */
     public function priceFor(PriceTier $tier): float
     {
         return (float) $this->{$tier->priceColumn()};

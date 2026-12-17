@@ -33,11 +33,12 @@ class EnvelopeSuccessTest extends ApiTestCase
         $response = $this->actingAsUser($this->worker())->postJson('/api/v1/customers', [
             'name' => 'زبون تجريبي',
             'phone' => '0999111222',
-            'role' => 'doctor',
+            'price_tier' => 'second',
         ]);
 
         $this->assertEnvelope($response, true, 201);
         $response->assertJsonPath('data.name', 'زبون تجريبي');
+        $response->assertJsonPath('data.price_tier', 'second');
     }
 
     public function test_success_null_on_logout(): void

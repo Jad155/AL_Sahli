@@ -8,7 +8,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class EloquentCustomerRepository implements CustomerRepositoryInterface
 {
-    public function paginate(?string $search, ?string $role, int $perPage): LengthAwarePaginator
+    public function paginate(?string $search, ?string $priceTier, int $perPage): LengthAwarePaginator
     {
         return Customer::query()
             ->when($search, fn ($q, $term) => $q->where(
@@ -16,7 +16,7 @@ class EloquentCustomerRepository implements CustomerRepositoryInterface
                     ->orWhere('shop_name', 'like', "%{$term}%")
                     ->orWhere('phone', 'like', "%{$term}%")
             ))
-            ->when($role, fn ($q, $v) => $q->where('role', $v))
+            ->when($priceTier, fn ($q, $v) => $q->where('price_tier', $v))
             ->orderBy('name')
             ->paginate($perPage);
     }

@@ -9,12 +9,12 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * الأسعار: cost_price (يلي جايبو فيه) + student_price + doctor_price + pharmacist_price + public_price
+ * الأسعار: cost_price (يلي جايبو فيه، بيشوفو السوبر أدمن بس) + first_price (السعر الأول) + second_price (السعر الثاني)
  * price_currency = usd (افتراضي) أو syp: إذا بعتت بالليرة بتتحول للدولار بسعر الصرف الحالي.
  */
 class SaveProductRequest extends FormRequest
 {
-    private const PRICES = ['cost_price', 'student_price', 'doctor_price', 'pharmacist_price', 'public_price'];
+    private const PRICES = ['cost_price', 'first_price', 'second_price'];
 
     public function authorize(): bool
     {
@@ -37,10 +37,8 @@ class SaveProductRequest extends FormRequest
             'image' => ['nullable', 'image', 'max:4096'],
             'price_currency' => ['nullable', Rule::enum(Currency::class)],
             'cost_price' => $price,
-            'student_price' => $price,
-            'doctor_price' => $price,
-            'pharmacist_price' => $price,
-            'public_price' => $price,
+            'first_price' => $price,
+            'second_price' => $price,
             'min_stock_alert' => [$requiredOnUpdate, 'integer', 'min:0'],
             'is_active' => [$requiredOnUpdate, 'boolean'],
             'initial_stock' => ['nullable', 'integer', 'min:0'], // عند الإنشاء فقط
@@ -55,10 +53,8 @@ class SaveProductRequest extends FormRequest
             'barcode.unique' => 'هذا الباركود مستخدم لمنتج آخر.',
             'category_id.exists' => 'الفئة غير موجودة.',
             'cost_price.required' => 'السعر يلي جبت فيه المنتج مطلوب.',
-            'student_price.required' => 'سعر الطالب مطلوب.',
-            'doctor_price.required' => 'سعر الطبيب مطلوب.',
-            'pharmacist_price.required' => 'سعر الصيدلي مطلوب.',
-            'public_price.required' => 'سعر العموم مطلوب.',
+            'first_price.required' => 'السعر الأول مطلوب.',
+            'second_price.required' => 'السعر الثاني مطلوب.',
             'image.image' => 'الملف المرفوع يجب أن يكون صورة.',
             'image.max' => 'حجم الصورة يجب ألا يتجاوز 4 ميغابايت.',
         ];
@@ -78,10 +74,8 @@ class SaveProductRequest extends FormRequest
             barcode: $this->validated('barcode'),
             description: $this->validated('description'),
             costPriceUsd: $usd('cost_price'),
-            studentPriceUsd: $usd('student_price'),
-            doctorPriceUsd: $usd('doctor_price'),
-            pharmacistPriceUsd: $usd('pharmacist_price'),
-            publicPriceUsd: $usd('public_price'),
+            firstPriceUsd: $usd('first_price'),
+            secondPriceUsd: $usd('second_price'),
             minStockAlert: (int) ($this->validated('min_stock_alert') ?? 0),
             isActive: $this->boolean('is_active', true),
             initialStock: (int) ($this->validated('initial_stock') ?? 0),

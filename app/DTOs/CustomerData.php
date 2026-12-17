@@ -9,7 +9,7 @@ final readonly class CustomerData
     public function __construct(
         public string $name,
         public ?string $shopName,
-        public PriceTier $role,
+        public PriceTier $priceTier,
         public ?string $phone,
         public ?string $address,
         public ?string $notes,
@@ -20,7 +20,7 @@ final readonly class CustomerData
         return [
             'name' => $this->name,
             'shop_name' => $this->shopName,
-            'role' => $this->role,
+            'price_tier' => $this->priceTier,
             'phone' => $this->phone,
             'address' => $this->address,
             'notes' => $this->notes,

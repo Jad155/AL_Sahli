@@ -16,7 +16,7 @@ class EloquentInvoiceRepository implements InvoiceRepositoryInterface
     public function paginate(array $filters, int $perPage): LengthAwarePaginator
     {
         return Invoice::query()
-            ->with(['customer:id,name,shop_name,role,phone', 'seller:id,name'])
+            ->with(['customer:id,name,shop_name,price_tier,phone', 'seller:id,name'])
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
             // البحث باسم الزبون (أو اسم محله)
             ->when($filters['customer_name'] ?? null, fn ($q, $term) => $q->whereHas(

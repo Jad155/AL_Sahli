@@ -25,6 +25,7 @@ class StockMovementResource extends JsonResource
             'type' => $this->type->value,
             'source' => $this->source->value,
             'invoice_id' => $this->invoice_id,
+            'purchase_invoice_id' => $this->purchase_invoice_id,
             'note' => $this->note,
             'created_at' => $this->created_at->toIso8601String(),
         ];

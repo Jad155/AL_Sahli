@@ -12,7 +12,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * نتيجة خفيفة للبحث الفوري: بيانات التعرّف + المخزون + سعر واحد.
- * السعر = سعر ?price_tier= إذا انبعت، وإلا سعر العموم (public).
+ * السعر = سعر ?price_tier= (first|second) إذا انبعت، وإلا السعر الأول.
  * للتفاصيل الكاملة استخدم GET products/{id}.
  *
  * @mixin Product
@@ -21,7 +21,7 @@ class ProductSuggestionResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $tier = PriceTier::tryFrom((string) $request->query('price_tier')) ?? PriceTier::Public;
+        $tier = PriceTier::tryFrom((string) $request->query('price_tier')) ?? PriceTier::First;
         $usd = $this->priceFor($tier);
 
         return [

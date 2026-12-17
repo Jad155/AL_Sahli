@@ -151,7 +151,7 @@ class InvoiceService
                     'quantity' => $existing->quantity + $data->quantity,
                 ] + ($adjusted !== null ? ['adjusted_unit_price_usd' => $adjusted] : []));
             } else {
-                // السعر حسب دور الزبون (طالب/طبيب/صيدلي/عموم)
+                // السعر حسب فئة سعر الزبون (أول/ثاني)
                 $listPrice = $product->priceFor($invoice->price_tier);
 
                 $this->invoices->createItem($invoice, [
@@ -486,7 +486,7 @@ class InvoiceService
         return $this->invoices->loadDetails($invoice);
     }
 
-    /** فئة السعر: يلي انبعتت صراحة، وإلا دور الزبون، وإلا عموم */
+    /** فئة السعر: يلي انبعتت صراحة، وإلا فئة الزبون، وإلا السعر الأول */
     private function resolveTier(?PriceTier $explicit, ?int $customerId): PriceTier
     {
         if ($explicit !== null) {
@@ -494,10 +494,10 @@ class InvoiceService
         }
 
         if ($customerId !== null) {
-            return $this->customers->find($customerId)?->role ?? PriceTier::Public;
+            return $this->customers->find($customerId)?->price_tier ?? PriceTier::First;
         }
 
-        return PriceTier::Public;
+        return PriceTier::First;
     }
 
     /** إعادة تسعير بنود المسودة بعد تغيير فئة السعر (البند يلي سعره معدّل يدوياً بيضل متل ما هو) */

@@ -15,5 +15,6 @@ final readonly class StockChangeData
         public ?int $userId = null,
         public ?int $invoiceId = null,
         public ?string $note = null,
+        public ?int $purchaseInvoiceId = null,
     ) {}
 }

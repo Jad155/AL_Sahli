@@ -3,23 +3,19 @@
 namespace App\Enums;
 
 /**
- * فئة السعر = دور الزبون (طالب، طبيب، صيدلي، عموم).
- * كل منتج له سعر لكل فئة، والفاتورة تاخد سعر فئة الزبون تلقائياً.
+ * فئة السعر: كل منتج إلو سعر أول وسعر ثاني (وسعر تكلفة للسوبر أدمن بس).
+ * الزبون إلو فئة سعر (أول أو ثاني)، والفاتورة بتاخد سعر فئة الزبون تلقائياً.
  */
 enum PriceTier: string
 {
-    case Student = 'student';
-    case Doctor = 'doctor';
-    case Pharmacist = 'pharmacist';
-    case Public = 'public';
+    case First = 'first';
+    case Second = 'second';
 
     public function label(): string
     {
         return match ($this) {
-            self::Student => 'طالب',
-            self::Doctor => 'طبيب',
-            self::Pharmacist => 'صيدلي',
-            self::Public => 'عموم',
+            self::First => 'السعر الأول',
+            self::Second => 'السعر الثاني',
         };
     }
 

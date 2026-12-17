@@ -42,6 +42,7 @@ class StockService
                 'product_id' => $product->id,
                 'user_id' => $data->userId,
                 'invoice_id' => $data->invoiceId,
+                'purchase_invoice_id' => $data->purchaseInvoiceId,
                 'quantity' => $data->quantity,
                 'type' => $data->type,
                 'source' => $data->source,

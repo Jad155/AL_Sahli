@@ -41,7 +41,7 @@ class PaymentQueryService
                 'id' => $customer->id,
                 'name' => $customer->name,
                 'shop_name' => $customer->shop_name,
-                'role' => $customer->role->value,
+                'price_tier' => $customer->price_tier->value,
                 'phone' => $customer->phone,
             ],
             'invoiced' => $this->money($a['invoiced_usd'], $a['invoiced_syp']),

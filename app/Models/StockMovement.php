@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class StockMovement extends Model
 {
     protected $fillable = [
-        'product_id', 'user_id', 'invoice_id',
+        'product_id', 'user_id', 'invoice_id', 'purchase_invoice_id',
         'quantity', 'type', 'source', 'note',
     ];
 
@@ -35,5 +35,10 @@ class StockMovement extends Model
     public function invoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class);
+    }
+
+    public function purchaseInvoice(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseInvoice::class);
     }
 }

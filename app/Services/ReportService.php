@@ -192,8 +192,8 @@ class ReportService
             'out_of_stock_count' => $i['out_of_stock'],
             'stock_value' => [
                 'at_cost' => $now($i['value_cost_usd']),
-                'at_pharmacist_price' => $now($i['value_pharmacist_usd']),
-                'at_public_price' => $now($i['value_public_usd']),
+                'at_first_price' => $now($i['value_first_usd']),
+                'at_second_price' => $now($i['value_second_usd']),
             ],
         ];
     }

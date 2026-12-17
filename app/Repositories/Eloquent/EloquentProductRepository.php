@@ -14,7 +14,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
     /** أعمدة خفيفة لنتائج البحث الفوري (بدون الوصف ونص البحث) */
     private const SUGGESTION_COLUMNS = [
         'id', 'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'image_path',
-        'cost_price_usd', 'student_price_usd', 'doctor_price_usd', 'pharmacist_price_usd', 'public_price_usd',
+        'cost_price_usd', 'first_price_usd', 'second_price_usd',
         'stock_quantity', 'min_stock_alert', 'is_active', 'created_at',
     ];
 

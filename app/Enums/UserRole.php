@@ -27,6 +27,27 @@ enum UserRole: string
         return $this === self::SuperAdmin;
     }
 
+    /**
+     * السعر قبل الزيادة (سعر المنتج الأصلي real) بالفواتير: السوبر أدمن بس.
+     * الأدمن والوركر بيشوفوا السعر مع الزيادة (adjusted) بس.
+     */
+    public function canViewPriceBeforeIncrease(): bool
+    {
+        return $this === self::SuperAdmin;
+    }
+
+    /** تعديل فاتورة بعد ما تنتهي (بنود، أسعار، زبون، ملاحظات): السوبر أدمن بس */
+    public function canEditFinalInvoices(): bool
+    {
+        return $this === self::SuperAdmin;
+    }
+
+    /** فواتير الشراء (إدخال بضاعة للمستودع): السوبر أدمن والأدمن */
+    public function canManagePurchases(): bool
+    {
+        return $this !== self::Worker;
+    }
+
     /** البيع بسعر أقل من سعر التكلفة: السوبر أدمن بس */
     public function canSellBelowCost(): bool
     {

@@ -11,7 +11,7 @@ final readonly class CreateInvoiceData
     public function __construct(
         public ?int $customerId,
         public int $sellerId,
-        public ?PriceTier $priceTier, // null = حسب دور الزبون (أو عموم بدون زبون)
+        public ?PriceTier $priceTier, // null = حسب فئة سعر الزبون (أو السعر الأول بدون زبون)
         public Currency $currency,
         public ?string $notes,
         public array $items,

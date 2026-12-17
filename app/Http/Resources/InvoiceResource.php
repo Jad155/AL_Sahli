@@ -14,6 +14,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * الليرة: سعر الوحدة مقرّب (SypRounding)، ومجموع البند = سعر الوحدة المقرّب × الكمية،
  * ومجموع الفاتورة = مجموع البنود المقرّبة. الدولار بدون تقريب.
  *
+ * السعر قبل الزيادة (real_*) بيرجع للسوبر أدمن بس. الأدمن والوركر بيرجعلهم السعر مع الزيادة (adjusted_*) بس.
+ *
  * @mixin \App\Models\Invoice
  */
 class InvoiceResource extends JsonResource
@@ -21,6 +23,7 @@ class InvoiceResource extends JsonResource
     public function toArray(Request $request): array
     {
         $rate = (float) $this->exchange_rate;
+        $showReal = (bool) $request->user()?->role->canViewPriceBeforeIncrease();
         $sypRate = $this->sypRate();
         $unit = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
         $line = fn (int $qty, $usd) => [
@@ -52,8 +55,8 @@ class InvoiceResource extends JsonResource
                 'id' => $this->customer->id,
                 'name' => $this->customer->name,
                 'shop_name' => $this->customer->shop_name,
-                'role' => $this->customer->role?->value,
-                'role_label' => $this->customer->role?->label(),
+                'price_tier' => $this->customer->price_tier?->value,
+                'price_tier_label' => $this->customer->price_tier?->label(),
                 'phone' => $this->customer->phone,
             ] : null),
             'seller' => $this->whenLoaded('seller', fn () => [
@@ -61,7 +64,7 @@ class InvoiceResource extends JsonResource
                 'name' => $this->seller->name,
             ]),
             'totals' => [
-                'real' => ['usd' => round((float) $this->real_total_usd, 4), 'syp' => (float) $this->real_total_syp],
+                'real' => $this->when($showReal, fn () => ['usd' => round((float) $this->real_total_usd, 4), 'syp' => (float) $this->real_total_syp]),
                 'adjusted' => ['usd' => round($totalUsd, 4), 'syp' => $totalSyp],
             ],
             'payment' => [
@@ -101,18 +104,18 @@ class InvoiceResource extends JsonResource
             ],
             'notes' => $this->notes,
             'items' => $this->whenLoaded('items', fn () => $this->items->map(
-                fn (InvoiceItem $item) => [
+                fn (InvoiceItem $item) => array_filter([
                     'id' => $item->id,
                     'product_id' => $item->product_id,
                     'product_name' => $item->product_name,
                     'quantity' => $item->quantity,
                     'returned_quantity' => (int) $item->returned_quantity,
                     'returnable_quantity' => $item->quantity - (int) $item->returned_quantity,
-                    'real_unit_price' => $unit($item->real_unit_price_usd),
+                    'real_unit_price' => $showReal ? $unit($item->real_unit_price_usd) : null,
                     'adjusted_unit_price' => $unit($item->adjusted_unit_price_usd),
-                    'real_line_total' => $line($item->quantity, $item->real_unit_price_usd),
+                    'real_line_total' => $showReal ? $line($item->quantity, $item->real_unit_price_usd) : null,
                     'adjusted_line_total' => $line($item->quantity, $item->adjusted_unit_price_usd),
-                ]
+                ], fn ($value, $key) => $showReal || ! str_starts_with($key, 'real_'), ARRAY_FILTER_USE_BOTH)
             )->all()),
             'payments' => $this->whenLoaded('allocations', fn () => $this->allocations->map(
                 fn (PaymentAllocation $a) => [

@@ -5,44 +5,30 @@ namespace Database\Seeders;
 use App\Models\Category;
 use Illuminate\Database\Seeder;
 
-/** الفئات الرئيسية وتصنيفاتها */
+/**
+ * الفئات الرئيسية للمستودع (بالترتيب).
+ * لسا فيك تضيف تصنيفات فرعية تحت أي فئة من الـ API (parent_id).
+ */
 class CategorySeeder extends Seeder
 {
-    public const TREE = [
-        'أدوية' => [
-            'description' => 'أدوية بوصفة وبدون وصفة',
-            'children' => ['مسكنات وخافضات حرارة', 'مضادات حيوية', 'أدوية الضغط والقلب', 'فيتامينات ومكملات', 'أدوية الجهاز الهضمي'],
-        ],
-        'مستلزمات طبية' => [
-            'description' => 'مستهلكات العيادات والمشافي',
-            'children' => ['قفازات وكمامات', 'حقن ومستلزمات تمريض', 'ضمادات وشاش'],
-        ],
-        'أجهزة طبية' => [
-            'description' => 'أجهزة قياس منزلية',
-            'children' => ['أجهزة ضغط', 'أجهزة سكري', 'موازين حرارة'],
-        ],
-        'عناية شخصية' => [
-            'description' => 'عناية بالبشرة والفم',
-            'children' => ['عناية بالبشرة', 'عناية بالفم والأسنان'],
-        ],
+    public const MAIN = [
+        'بشري' => 'مستلزمات وأدوية الطب البشري',
+        'مخابر' => 'مستلزمات المخابر والتحاليل',
+        'أسنان' => 'مستلزمات طب الأسنان',
+        'صيادلة' => 'منتجات الصيدليات',
+        'مشدات' => 'مشدات ودعامات طبية',
+        'أجهزة طبية' => 'أجهزة قياس وأجهزة طبية',
     ];
 
     public function run(): void
     {
         $order = 0;
 
-        foreach (self::TREE as $name => $data) {
-            $parent = Category::updateOrCreate(
-                ['name' => $name, 'parent_id' => null],
-                ['description' => $data['description'], 'sort_order' => ++$order, 'is_active' => true]
-            );
-
-            foreach ($data['children'] as $i => $child) {
-                Category::updateOrCreate(
-                    ['name' => $child, 'parent_id' => $parent->id],
-                    ['sort_order' => $i + 1, 'is_active' => true]
-                );
-            }
+        foreach (self::MAIN as $name => $description) {
+            $category = Category::withTrashed()->firstOrNew(['name' => $name, 'parent_id' => null]);
+            $category->fill(['description' => $description, 'sort_order' => ++$order, 'is_active' => true]);
+            $category->deleted_at = null;
+            $category->save();
         }
     }
 }

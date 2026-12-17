@@ -140,8 +140,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
              COALESCE(SUM(stock_quantity <= min_stock_alert), 0) AS low_stock,
              COALESCE(SUM(stock_quantity <= 0), 0) AS out_of_stock,
              COALESCE(SUM(stock_quantity * cost_price_usd), 0) AS value_cost_usd,
-             COALESCE(SUM(stock_quantity * pharmacist_price_usd), 0) AS value_pharmacist_usd,
-             COALESCE(SUM(stock_quantity * public_price_usd), 0) AS value_public_usd'
+             COALESCE(SUM(stock_quantity * first_price_usd), 0) AS value_first_usd,
+             COALESCE(SUM(stock_quantity * second_price_usd), 0) AS value_second_usd'
         )->first();
 
         return [
@@ -150,8 +150,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
             'low_stock' => (int) $row->low_stock,
             'out_of_stock' => (int) $row->out_of_stock,
             'value_cost_usd' => (float) $row->value_cost_usd,
-            'value_pharmacist_usd' => (float) $row->value_pharmacist_usd,
-            'value_public_usd' => (float) $row->value_public_usd,
+            'value_first_usd' => (float) $row->value_first_usd,
+            'value_second_usd' => (float) $row->value_second_usd,
         ];
     }
 

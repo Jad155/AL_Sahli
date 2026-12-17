@@ -16,17 +16,17 @@ class CustomerSeeder extends Seeder
 
         $customers = [
             // الزباين القدام (نفس أرقام الهاتف، بيتحدّثوا)
-            ['name' => 'د. خالد العلي',    'shop_name' => 'صيدلية النور',        'role' => PriceTier::Pharmacist, 'phone' => '0500000000', 'address' => 'دمشق - المزة'],
-            ['name' => 'د. منى حداد',      'shop_name' => 'مستوصف الأمل',        'role' => PriceTier::Doctor,     'phone' => '0500000001', 'address' => 'دمشق - ركن الدين'],
-            ['name' => 'د. سامي يوسف',     'shop_name' => 'عيادة الشفاء',        'role' => PriceTier::Doctor,     'phone' => '0500000002', 'address' => 'حمص - الوعر'],
+            ['name' => 'د. خالد العلي',    'shop_name' => 'صيدلية النور',        'price_tier' => PriceTier::Second, 'phone' => '0500000000', 'address' => 'دمشق - المزة'],
+            ['name' => 'د. منى حداد',      'shop_name' => 'مستوصف الأمل',        'price_tier' => PriceTier::First,     'phone' => '0500000001', 'address' => 'دمشق - ركن الدين'],
+            ['name' => 'د. سامي يوسف',     'shop_name' => 'عيادة الشفاء',        'price_tier' => PriceTier::First,     'phone' => '0500000002', 'address' => 'حمص - الوعر'],
             // زباين جداد
-            ['name' => 'د. رنا الخطيب',    'shop_name' => 'صيدلية الياسمين',     'role' => PriceTier::Pharmacist, 'phone' => '0944111222', 'address' => 'دمشق - الشعلان'],
-            ['name' => 'د. عمر الحلبي',    'shop_name' => 'صيدلية الشام',        'role' => PriceTier::Pharmacist, 'phone' => '0944333444', 'address' => 'حلب - الفرقان'],
-            ['name' => 'د. هبة النجار',    'shop_name' => 'عيادة الأسنان الحديثة', 'role' => PriceTier::Doctor,   'phone' => '0955123123', 'address' => 'اللاذقية - الزراعة'],
-            ['name' => 'أحمد السيد',       'shop_name' => null,                  'role' => PriceTier::Student,    'phone' => '0966555111', 'address' => 'جامعة دمشق - كلية الطب'],
-            ['name' => 'ليلى عثمان',       'shop_name' => null,                  'role' => PriceTier::Student,    'phone' => '0966555222', 'address' => 'جامعة دمشق - كلية الصيدلة'],
-            ['name' => 'محمود درويش',      'shop_name' => null,                  'role' => PriceTier::Public,     'phone' => '0988777666', 'address' => 'دمشق - باب توما'],
-            ['name' => 'سعاد قاسم',        'shop_name' => 'محل سعاد للمستلزمات',  'role' => PriceTier::Public,     'phone' => '0988777555', 'address' => 'ريف دمشق - جرمانا'],
+            ['name' => 'د. رنا الخطيب',    'shop_name' => 'صيدلية الياسمين',     'price_tier' => PriceTier::Second, 'phone' => '0944111222', 'address' => 'دمشق - الشعلان'],
+            ['name' => 'د. عمر الحلبي',    'shop_name' => 'صيدلية الشام',        'price_tier' => PriceTier::Second, 'phone' => '0944333444', 'address' => 'حلب - الفرقان'],
+            ['name' => 'د. هبة النجار',    'shop_name' => 'عيادة الأسنان الحديثة', 'price_tier' => PriceTier::First,   'phone' => '0955123123', 'address' => 'اللاذقية - الزراعة'],
+            ['name' => 'أحمد السيد',       'shop_name' => null,                  'price_tier' => PriceTier::First,    'phone' => '0966555111', 'address' => 'جامعة دمشق - كلية الطب'],
+            ['name' => 'ليلى عثمان',       'shop_name' => null,                  'price_tier' => PriceTier::First,    'phone' => '0966555222', 'address' => 'جامعة دمشق - كلية الصيدلة'],
+            ['name' => 'محمود درويش',      'shop_name' => null,                  'price_tier' => PriceTier::First,     'phone' => '0988777666', 'address' => 'دمشق - باب توما'],
+            ['name' => 'سعاد قاسم',        'shop_name' => 'محل سعاد للمستلزمات',  'price_tier' => PriceTier::First,     'phone' => '0988777555', 'address' => 'ريف دمشق - جرمانا'],
         ];
 
         foreach ($customers as $i => $data) {

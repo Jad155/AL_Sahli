@@ -18,7 +18,7 @@ class StartInvoiceRequest extends FormRequest
     {
         return [
             'customer_id' => ['nullable', Rule::exists('customers', 'id')->whereNull('deleted_at')],
-            // اختياري: إذا ما انبعت بياخد دور الزبون (student|doctor|pharmacist|public)
+            // اختياري: first|second، إذا ما انبعت بياخد فئة سعر الزبون (وبدون زبون: first)
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
         ];

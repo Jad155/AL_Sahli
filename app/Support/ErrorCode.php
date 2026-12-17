@@ -18,6 +18,7 @@ final class ErrorCode
     public const BELOW_COST = 'below_cost';                    // 422
     public const CUSTOMER_REQUIRED = 'customer_required';      // 422
     public const RETURN_WINDOW_CLOSED = 'return_window_closed'; // 422
+    public const INVOICE_EDIT_FORBIDDEN = 'invoice_edit_forbidden'; // 403 تعديل فاتورة نهائية (للسوبر أدمن بس)
     public const TOO_MANY_REQUESTS = 'too_many_requests';      // 429
     public const SERVICE_BUSY = 'service_busy';                // 503
     public const SERVER_ERROR = 'server_error';                // 500

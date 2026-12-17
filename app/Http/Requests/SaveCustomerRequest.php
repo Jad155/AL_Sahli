@@ -19,8 +19,8 @@ class SaveCustomerRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'shop_name' => ['nullable', 'string', 'max:255'],
-            // الدور بيحدد السعر: student | doctor | pharmacist | public
-            'role' => ['nullable', Rule::enum(PriceTier::class)],
+            // فئة السعر يلي بتنحسب بفواتيرو: first (السعر الأول، الافتراضي) | second (السعر الثاني)
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'phone' => ['nullable', 'string', 'max:30'],
             'address' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:2000'],
@@ -31,7 +31,7 @@ class SaveCustomerRequest extends FormRequest
     {
         return [
             'name.required' => 'اسم الزبون مطلوب.',
-            'role.Illuminate\Validation\Rules\Enum' => 'دور الزبون لازم يكون: student أو doctor أو pharmacist أو public.',
+            'price_tier.Illuminate\Validation\Rules\Enum' => 'فئة السعر لازم تكون: first أو second.',
         ];
     }
 
@@ -40,7 +40,7 @@ class SaveCustomerRequest extends FormRequest
         return new CustomerData(
             name: $this->validated('name'),
             shopName: $this->validated('shop_name'),
-            role: PriceTier::from($this->validated('role') ?? PriceTier::Public->value),
+            priceTier: PriceTier::from($this->validated('price_tier') ?? PriceTier::First->value),
             phone: $this->validated('phone'),
             address: $this->validated('address'),
             notes: $this->validated('notes'),

@@ -12,14 +12,14 @@ class Customer extends Model
 {
     use SoftDeletes;
 
-    protected $attributes = ['role' => 'public'];
+    protected $attributes = ['price_tier' => 'first'];
 
-    protected $fillable = ['name', 'shop_name', 'role', 'phone', 'address', 'notes', 'created_by'];
+    protected $fillable = ['name', 'shop_name', 'price_tier', 'phone', 'address', 'notes', 'created_by'];
 
     protected function casts(): array
     {
         return [
-            'role' => PriceTier::class, // طالب / طبيب / صيدلي / عموم
+            'price_tier' => PriceTier::class, // السعر الأول / السعر الثاني
         ];
     }
 

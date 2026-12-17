@@ -20,7 +20,7 @@ class ProductImageLookupTest extends ApiTestCase
         config(['ai.max_catalog' => 3]);
         $target = Product::create([
             'name' => 'Augmentin 1g tablets', 'manufacturer' => 'GSK', 'is_active' => true,
-            'cost_price_usd' => 1, 'public_price_usd' => 2,
+            'cost_price_usd' => 1, 'first_price_usd' => 2,
         ]);
 
         $fake = new class($target->id) implements ProductRecognizerInterface

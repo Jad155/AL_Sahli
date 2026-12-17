@@ -11,7 +11,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * الأسعار بالدولار (بدون تقريب) وبالليرة (مقرّبة).
- * ?price_tier=doctor بيضيف "price" = سعر هالفئة.
+ * ?price_tier=first|second بيضيف "price" = سعر هالفئة.
  *
  * @mixin \App\Models\Product
  */

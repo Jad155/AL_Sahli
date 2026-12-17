@@ -9,8 +9,7 @@ class ProductSearchTest extends ApiTestCase
     private function makeProduct(array $attributes): Product
     {
         return Product::create($attributes + [
-            'cost_price_usd' => 1, 'student_price_usd' => 2, 'doctor_price_usd' => 2,
-            'pharmacist_price_usd' => 1.5, 'public_price_usd' => 2.5,
+            'cost_price_usd' => 1, 'first_price_usd' => 2.5, 'second_price_usd' => 2,
             'stock_quantity' => 10, 'min_stock_alert' => 2, 'is_active' => true,
         ]);
     }
@@ -69,11 +68,11 @@ class ProductSearchTest extends ApiTestCase
             $this->makeProduct(['name' => "Gauze roll {$i}"]);
         }
 
-        $response = $this->actingAsUser($this->admin())->getJson('/api/v1/products/search?q=gauze&limit=3&price_tier=doctor');
+        $response = $this->actingAsUser($this->admin())->getJson('/api/v1/products/search?q=gauze&limit=3&price_tier=second');
 
         $this->assertEnvelope($response, true, 200);
         $this->assertCount(3, $response->json('data'));
-        $response->assertJsonPath('data.0.price.tier', 'doctor');
+        $response->assertJsonPath('data.0.price.tier', 'second');
         $response->assertJsonPath('data.0.price.usd', 2);
         $this->assertArrayNotHasKey('pagination', $response->json('data'));
         $this->assertArrayNotHasKey('cost', $response->json('data.0.price'));

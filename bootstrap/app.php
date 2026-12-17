@@ -2,6 +2,7 @@
 
 use App\Exceptions\BusinessException;
 use App\Http\Middleware\EnsureInvoiceAccess;
+use App\Http\Middleware\EnsureInvoiceEditable;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\ForceJsonResponse;
 use App\Support\ApiResponse;
@@ -25,6 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
             'invoice.owner' => EnsureInvoiceAccess::class,
+            'invoice.editable' => EnsureInvoiceEditable::class,
         ]);
 
         // كل طلبات /api بتتعامل كـ JSON (حتى بدون Accept header).

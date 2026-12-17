@@ -20,7 +20,7 @@ class CustomerController extends Controller
     public function index(Request $request): JsonResponse
     {
         return ApiResponse::paginated(
-            $this->service->list($request->query('search'), $request->query('role'), $this->perPage($request)),
+            $this->service->list($request->query('search'), $request->query('price_tier'), $this->perPage($request)),
             CustomerResource::class,
         );
     }
