@@ -20,6 +20,7 @@ fi
 php artisan config:cache
 php artisan route:cache || true
 php artisan view:cache || true
+php artisan event:cache || true
 
 chown -R www-data:www-data storage bootstrap/cache
 exec apache2-foreground

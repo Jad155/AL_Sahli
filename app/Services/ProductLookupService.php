@@ -58,10 +58,42 @@ class ProductLookupService
     public function byImage(UploadedFile $image, ?array $onlyProductIds = null): ProductMatch
     {
         $restricted = $onlyProductIds !== null;
+        $max = (int) config('ai.max_catalog');
 
-        $catalog = $restricted
-            ? $this->products->catalogByIds($onlyProductIds)
-            : $this->products->catalog((int) config('ai.max_catalog'));
+        if ($restricted) {
+            $catalog = $this->products->catalogByIds($onlyProductIds);
+        } elseif ($this->products->activeCount() <= $max) {
+            $catalog = $this->products->catalog($max);
+        } else {
+            // كتالوج كبير: نقرأ العلبة أولاً ثم منبعت أقرب المنتجات بس
+            $label = $this->recognizer->readLabel($image);
+
+            if ($label->barcode !== null
+                && ($product = $this->products->findByBarcode($label->barcode)) !== null
+                && $product->is_active) {
+                return new ProductMatch(
+                    method: ProductMatch::METHOD_IMAGE,
+                    product: $product,
+                    confidence: 0.95,
+                    candidates: new Collection,
+                    barcodeRead: $label->barcode,
+                    reason: 'تمت المطابقة بالباركود المقروء من الصورة.',
+                );
+            }
+
+            $catalog = $this->products->catalogMatching($label->keywords, (int) config('ai.narrowed_catalog', 80));
+
+            if ($catalog === []) {
+                return new ProductMatch(
+                    method: ProductMatch::METHOD_IMAGE,
+                    product: null,
+                    confidence: 0.0,
+                    candidates: new Collection,
+                    barcodeRead: $label->barcode,
+                    reason: 'لم يتم العثور على منتج يشبه المكتوب على العلبة.',
+                );
+            }
+        }
 
         $result = $this->recognizer->identify($image, $catalog);
         [$product, $confidence] = $this->resolveMatch($result, $onlyProductIds);

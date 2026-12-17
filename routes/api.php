@@ -35,6 +35,8 @@ Route::prefix('v1')->group(function () {
         Route::get('categories/{category}', [CategoryController::class, 'show']);
 
         Route::get('products', [ProductController::class, 'index']);
+        // بحث فوري أثناء الكتابة (خفيف وسريع، أقصى 30 نتيجة)
+        Route::get('products/search', [ProductController::class, 'search'])->middleware('throttle:180,1');
         Route::get('products/barcode/{barcode}', [ProductController::class, 'byBarcode']);
         // البحث عن منتج بالصورة أو الباركود (بدون تغيير المخزون)
         Route::post('products/identify', [ProductController::class, 'identify'])->middleware('throttle:30,1');

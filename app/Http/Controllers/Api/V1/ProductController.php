@@ -7,8 +7,10 @@ use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\IdentifyProductRequest;
 use App\Http\Requests\SaveProductRequest;
+use App\Http\Requests\SearchProductsRequest;
 use App\Http\Resources\ProductMatchResource;
 use App\Http\Resources\ProductResource;
+use App\Http\Resources\ProductSuggestionResource;
 use App\Models\Product;
 use App\Services\ProductLookupService;
 use App\Services\ProductService;
@@ -34,6 +36,17 @@ class ProductController extends Controller
             // الوركر بيشوف المنتجات الفعّالة بس
             'active_only' => $request->user()->role === UserRole::Worker || $request->boolean('active_only'),
         ], $this->perPage($request)), ProductResource::class);
+    }
+
+    /** بحث فوري أثناء الكتابة (اسم / رمز / باركود / شركة) - قائمة بدون صفحات */
+    public function search(SearchProductsRequest $request): JsonResponse
+    {
+        $products = $this->service->search($request->term(), [
+            'category_id' => $request->validated('category_id'),
+            'active_only' => $request->user()->role === UserRole::Worker,
+        ], $request->limit());
+
+        return ApiResponse::success(ProductSuggestionResource::collection($products), ApiResponse::MSG_FETCHED);
     }
 
     public function show(Product $product): JsonResponse

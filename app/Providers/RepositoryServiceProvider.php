@@ -57,7 +57,8 @@ class RepositoryServiceProvider extends ServiceProvider
             }
         ));
 
-        $this->app->bind(
+        // scoped = نسخة وحدة لكل طلب (بتنمسح بين الطلبات والـ jobs)
+        $this->app->scoped(
             ExchangeRateRepositoryInterface::class,
             fn ($app) => new CachedExchangeRateRepository(
                 inner: $app->make(EloquentExchangeRateRepository::class),
@@ -66,6 +67,6 @@ class RepositoryServiceProvider extends ServiceProvider
             )
         );
 
-        $this->app->singleton(CurrencyConverter::class);
+        $this->app->scoped(CurrencyConverter::class);
     }
 }

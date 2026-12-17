@@ -44,9 +44,18 @@ class GeminiProductRecognizer extends AbstractVisionRecognizer
 
         $models = $this->models($config);
         $lastStatus = null;
+        // ميزانية وقت إجمالية لكل المحاولات (حتى ما يضل الطلب معلّق دقائق ويحجز السيرفر)
+        $deadline = microtime(true) + max(5, (int) config('ai.total_budget', 45));
 
         foreach ($models as $model) {
-            $response = $this->send($config, $model, $payload);
+            $remaining = (int) floor($deadline - microtime(true));
+
+            if ($remaining < 3) {
+                Log::warning('Gemini time budget exhausted', ['model' => $model]);
+                break;
+            }
+
+            $response = $this->send($config, $model, $payload, $remaining);
 
             if ($response !== null && $response->successful()) {
                 return collect($response->json('candidates.0.content.parts', []))
@@ -86,15 +95,17 @@ class GeminiProductRecognizer extends AbstractVisionRecognizer
         return array_values(array_unique(array_filter([$config['model'], ...$fallbacks])));
     }
 
-    private function send(array $config, string $model, array $payload): ?Response
+    private function send(array $config, string $model, array $payload, int $remaining): ?Response
     {
         $url = rtrim($config['endpoint'], '/').'/models/'.$model.':generateContent';
-        $retries = max(1, (int) ($config['retries'] ?? 3));
+        // بدون إعادة محاولة إذا الوقت الباقي ما بيكفي
+        $retries = $remaining >= 15 ? max(1, (int) ($config['retries'] ?? 3)) : 1;
         $baseDelay = max(0, (int) ($config['retry_delay_ms'] ?? 1000));
 
         try {
             return Http::withHeaders(['x-goog-api-key' => $config['api_key']])
-                ->timeout((int) config('ai.timeout'))
+                // الوقت الباقي مقسوم على المحاولات
+                ->timeout(max(3, min((int) config('ai.timeout'), intdiv($remaining, $retries))))
                 // انتظار متزايد: 1s ثم 2s ثم 4s ...
                 ->retry(
                     $retries,

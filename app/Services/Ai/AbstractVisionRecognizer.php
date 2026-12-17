@@ -5,8 +5,10 @@ namespace App\Services\Ai;
 use App\Support\ErrorCode;
 use App\Exceptions\BusinessException;
 use App\Contracts\Services\ProductRecognizerInterface;
+use App\DTOs\LabelReading;
 use App\DTOs\RecognitionResult;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -32,13 +34,66 @@ TXT;
             return new RecognitionResult(null, 0.0, null, [], 'لا توجد منتجات للمقارنة.');
         }
 
-        $text = $this->complete(
-            (string) $image->getMimeType(),
-            base64_encode((string) file_get_contents($image->getRealPath())),
-            $this->prompt($catalog),
+        return $this->parse($this->ask($image, $this->prompt($catalog)), $catalog);
+    }
+
+    public function readLabel(UploadedFile $image): LabelReading
+    {
+        $text = $this->ask($image,
+            'This step has no catalog: only read the package in the photo. Reply with ONLY one JSON object:'."\n"
+            .'{"barcode": "<digits of a visible barcode or null>", "name": "<product name as printed>", '
+            .'"brand": "<manufacturer or null>", "keywords": ["<up to 8 short words that identify it: '
+            .'active ingredient, brand, strength like 500mg, form like tablets or syrup, both Arabic and Latin text if printed>"]}'
         );
 
-        return $this->parse($text, $catalog);
+        $start = strpos($text, '{');
+        $end = strrpos($text, '}');
+        $json = ($start !== false && $end !== false)
+            ? (json_decode(substr($text, $start, $end - $start + 1), true) ?: [])
+            : [];
+
+        $keywords = array_filter(array_map(
+            fn ($w) => is_scalar($w) ? mb_substr(trim((string) $w), 0, 60) : '',
+            [$json['name'] ?? '', $json['brand'] ?? '', ...array_slice((array) ($json['keywords'] ?? []), 0, 8)]
+        ));
+
+        $barcode = isset($json['barcode']) ? preg_replace('/\D/', '', (string) $json['barcode']) : '';
+
+        return new LabelReading($barcode !== '' ? $barcode : null, array_values(array_unique($keywords)));
+    }
+
+    /**
+     * يرسل الطلب للمحرك ضمن "مقعد" محدود: أقصى AI_MAX_CONCURRENT طلب بنفس الوقت.
+     * طلبات الذكاء الاصطناعي بطيئة (ثواني)، فلو كترت بتحجز كل عمّال السيرفر وبيوقف باقي التطبيق.
+     * إذا كل المقاعد مشغولة => 503 service_busy فوراً بدل الانتظار.
+     */
+    protected function ask(UploadedFile $image, string $prompt): string
+    {
+        $slots = max(1, (int) config('ai.max_concurrent', 2));
+        // مدة القفل أطول من أطول طلب ممكن (لو انقطع الطلب، القفل بيفك لحالو)
+        $ttl = 15 + max(
+            (int) config('ai.total_budget', 45),
+            (int) config('ai.timeout', 60),
+            config('ai.driver') === 'ollama' ? (int) config('ai.drivers.ollama.timeout', 180) : 0,
+        );
+
+        for ($i = 0; $i < $slots; $i++) {
+            $lock = Cache::lock("ai-recognizer-slot-{$i}", $ttl);
+
+            if ($lock->get()) {
+                try {
+                    return $this->complete(
+                        (string) $image->getMimeType(),
+                        base64_encode((string) file_get_contents($image->getRealPath())),
+                        $prompt,
+                    );
+                } finally {
+                    $lock->release();
+                }
+            }
+        }
+
+        throw $this->unavailable('خدمة التعرف على المنتجات مشغولة بطلبات أخرى، حاول بعد ثوانٍ.');
     }
 
     /** خدمة التعرف (Gemini/Ollama/Anthropic) مو متاحة => 503 service_busy */

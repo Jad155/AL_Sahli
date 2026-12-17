@@ -4,27 +4,65 @@ namespace App\Repositories\Eloquent;
 
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\Models\Product;
+use App\Support\ProductSearchQuery;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 
 class EloquentProductRepository implements ProductRepositoryInterface
 {
+    /** أعمدة خفيفة لنتائج البحث الفوري (بدون الوصف ونص البحث) */
+    private const SUGGESTION_COLUMNS = [
+        'id', 'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'image_path',
+        'cost_price_usd', 'student_price_usd', 'doctor_price_usd', 'pharmacist_price_usd', 'public_price_usd',
+        'stock_quantity', 'min_stock_alert', 'is_active', 'created_at',
+    ];
+
     public function paginate(array $filters, int $perPage): LengthAwarePaginator
     {
-        return Product::query()
-            ->with('category.parent')
-            ->when($filters['search'] ?? null, fn ($q, $term) => $q->where(
-                fn ($q) => $q->where('name', 'like', "%{$term}%")
-                    ->orWhere('product_code', 'like', "%{$term}%")
-                    ->orWhere('barcode', 'like', "%{$term}%")
-                    ->orWhere('manufacturer', 'like', "%{$term}%")
-            ))
+        $query = $this->filtered($filters)->with('category.parent');
+
+        return $query->orderBy('name')->orderBy('id')->paginate($perPage);
+    }
+
+    public function search(string $term, array $filters, int $limit): Collection
+    {
+        return $this->filtered(['search' => $term] + $filters)
+            ->select(self::SUGGESTION_COLUMNS)
+            ->orderBy('name')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+    }
+
+    public function activeCount(): int
+    {
+        return Product::query()->where('is_active', true)->count();
+    }
+
+    public function catalogMatching(array $keywords, int $limit): array
+    {
+        $query = Product::query()->where('is_active', true);
+
+        if (! ProductSearchQuery::applyAny($query, $keywords)) {
+            return [];
+        }
+
+        return $this->toCatalog($query->limit($limit)->get(['id', 'name', 'barcode', 'description']));
+    }
+
+    /** الفلاتر المشتركة بين القائمة والبحث الفوري */
+    private function filtered(array $filters): Builder
+    {
+        $query = Product::query();
+
+        ProductSearchQuery::apply($query, $filters['search'] ?? null);
+
+        return $query
             ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereIn('category_id', $ids))
             ->when($filters['manufacturer'] ?? null, fn ($q, $v) => $q->where('manufacturer', 'like', "%{$v}%"))
             ->when($filters['low_stock'] ?? false, fn ($q) => $q->whereColumn('stock_quantity', '<=', 'min_stock_alert'))
-            ->when($filters['active_only'] ?? false, fn ($q) => $q->where('is_active', true))
-            ->orderBy('name')
-            ->paginate($perPage);
+            ->when($filters['active_only'] ?? false, fn ($q) => $q->where('is_active', true));
     }
 
     public function findByCode(string $code): ?Product

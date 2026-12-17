@@ -14,6 +14,9 @@ class CachedExchangeRateRepository implements ExchangeRateRepositoryInterface
 {
     private const CACHE_KEY = 'exchange_rate.current';
 
+    /** نسخة بالذاكرة خلال نفس الطلب (بدل ما نسأل الكاش مرة لكل منتج بالقائمة) */
+    private ?float $memo = null;
+
     public function __construct(
         private readonly ExchangeRateRepositoryInterface $inner,
         private readonly Cache $cache,
@@ -22,7 +25,7 @@ class CachedExchangeRateRepository implements ExchangeRateRepositoryInterface
 
     public function currentRate(): float
     {
-        return (float) $this->cache->remember(
+        return $this->memo ??= (float) $this->cache->remember(
             self::CACHE_KEY,
             $this->ttl,
             fn () => $this->inner->currentRate()
@@ -39,6 +42,7 @@ class CachedExchangeRateRepository implements ExchangeRateRepositoryInterface
         $rate = $this->inner->create($usdToSyp, $setBy);
 
         $this->cache->forget(self::CACHE_KEY);
+        $this->memo = null;
 
         return $rate;
     }

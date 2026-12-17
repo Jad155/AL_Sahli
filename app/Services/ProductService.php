@@ -12,6 +12,7 @@ use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
 use Throwable;
 
 class ProductService
@@ -32,6 +33,16 @@ class ProductService
         }
 
         return $this->products->paginate($filters, $perPage);
+    }
+
+    /** بحث فوري خفيف (أثناء الكتابة) بدون عدّ صفحات */
+    public function search(string $term, array $filters, int $limit): Collection
+    {
+        if (! empty($filters['category_id'])) {
+            $filters['category_ids'] = $this->categories->idsWithChildren((int) $filters['category_id']);
+        }
+
+        return $this->products->search($term, $filters, $limit);
     }
 
     public function show(Product $product): Product

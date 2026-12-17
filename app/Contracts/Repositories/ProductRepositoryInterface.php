@@ -11,6 +11,23 @@ interface ProductRepositoryInterface
     /** filters: search, category_id (مع تصنيفاتها), manufacturer, low_stock, active_only */
     public function paginate(array $filters, int $perPage): LengthAwarePaginator;
 
+    /**
+     * بحث فوري خفيف (بدون عدّ الصفحات) - نفس فلاتر paginate
+     *
+     * @return Collection<int, Product>
+     */
+    public function search(string $term, array $filters, int $limit): Collection;
+
+    public function activeCount(): int;
+
+    /**
+     * كتالوج مضيّق بكلمات (مثلاً كلمات قرأها الذكاء الاصطناعي من العلبة) - الأقرب أولاً
+     *
+     * @param  list<string>  $keywords
+     * @return list<array{id:int,name:string,barcode:?string,description:?string}>
+     */
+    public function catalogMatching(array $keywords, int $limit): array;
+
     public function findByCode(string $code): ?Product;
 
     public function find(int $id): Product;
