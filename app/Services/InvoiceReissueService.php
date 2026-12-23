@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\DTOs\CreateReturnData;
 use App\DTOs\PaymentData;
@@ -16,9 +17,10 @@ use App\Enums\ReturnSettlement;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\InvoiceReturn;
-use App\Support\SypRounding;
+use App\Support\Amount;
+use App\Support\MoneyRounding;
+use App\Support\ErrorCode;
 use Illuminate\Database\ConnectionInterface;
-use Illuminate\Validation\ValidationException;
 
 /**
  * الفاتورة البديلة:
@@ -44,9 +46,9 @@ class InvoiceReissueService
         $available = $item->quantity - $item->returned_quantity;
 
         if ($available <= 0) {
-            throw ValidationException::withMessages([
-                'item' => "«{$item->product_name}» راجع كلو من قبل.",
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::RETURN_QUANTITY_EXCEEDED, 'item', "«{$item->product_name}» راجع كلو من قبل."
+            );
         }
 
         return $this->returns->create($invoice, new CreateReturnData(
@@ -76,15 +78,15 @@ class InvoiceReissueService
             $this->assertFinal($invoice);
 
             if ((int) $invoice->items()->sum('returned_quantity') === 0) {
-                throw ValidationException::withMessages([
-                    'invoice' => 'ما في ولا عنصر مرتجع من هي الفاتورة. رجّع عنصر أولاً أو ابعت items.',
-                ]);
+                throw BusinessException::rule(
+                    ErrorCode::NOTHING_TO_REISSUE, 'invoice', 'ما في ولا عنصر مرتجع من هي الفاتورة. رجّع عنصر أولاً أو ابعت items.'
+                );
             }
 
             if ($data->settlement === ReturnSettlement::StoreCredit && $invoice->customer_id === null) {
-                throw ValidationException::withMessages([
-                    'settlement' => 'الرصيد بدو فاتورة مربوطة بزبون. استخدم refund.',
-                ]);
+                throw BusinessException::rule(
+                    ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد بدو فاتورة مربوطة بزبون. استخدم refund.'
+                );
             }
 
             return $this->reissue($invoice, ReissueReason::Return, $data);
@@ -99,20 +101,18 @@ class InvoiceReissueService
             $this->assertFinal($invoice);
 
             if ($invoice->customer_id === null) {
-                throw ValidationException::withMessages(['invoice' => 'هي الفاتورة مو مربوطة بزبون.']);
+                throw BusinessException::rule(ErrorCode::CUSTOMER_REQUIRED, 'invoice', 'هي الفاتورة مو مربوطة بزبون.');
             }
 
-            $dueUsd = max(0.0, round((float) $invoice->adjusted_total_usd - (float) $invoice->paid_usd, 4));
+            $due = $invoice->due();
 
-            if ($dueUsd <= PaymentStatus::TOLERANCE) {
-                throw ValidationException::withMessages(['invoice' => 'هي الفاتورة مدفوعة بالكامل، ما عليها دين.']);
+            if ($due->isSettled()) {
+                throw BusinessException::rule(
+                    ErrorCode::ALREADY_PAID, 'invoice', 'هي الفاتورة مدفوعة بالكامل، ما عليها دين.'
+                );
             }
 
-            // كل الباقي: بالليرة = مجموع الفاتورة المقرّب - المدفوع بالليرة (بدون فروقات تقريب)
-            $dueSyp = max(0.0, round(
-                (float) $invoice->adjusted_total_syp - round((float) $invoice->paid_usd * $invoice->sypRate(), 2), 2
-            ));
-            $amount = $data->amount ?? ($data->currency === Currency::Syp ? $dueSyp : $dueUsd);
+            $amount = $data->amount ?? $this->payments->fullAmount($due, $data->currency);
 
             $this->payments->payInvoice($invoice, new PaymentData(
                 $amount, $data->currency, $data->method, $data->note ?? "تسديد دين فاتورة {$invoice->invoice_number}", $data->actorId
@@ -136,20 +136,26 @@ class InvoiceReissueService
             ->filter(fn (array $r) => $r['qty'] > 0)
             ->values();
 
-        $newTotal = round($remaining->sum(fn (array $r) => $r['qty'] * (float) $r['item']->adjusted_unit_price_usd), 4);
-
-        // الدفعات الحقيقية على القديمة، والمبالغ يلي انردت/انحسبت رصيد بمرتجعات عادية سابقة
-        $realPaid = $this->payments->realPaidUsd($old);
-        $settledReturns = $old->returns()->where('deferred', false)->get();
-        $alreadyGivenBack = round(
-            (float) $settledReturns->sum('refund_usd') + (float) $settledReturns->sum('store_credit_usd'), 4
+        $newTotal = $remaining->reduce(
+            fn (Amount $sum, array $r) => $sum->plus($r['item']->adjustedTotal($r['qty'])),
+            Amount::zero()
         );
 
-        $moveUsd = min($realPaid, $newTotal);
-        $excessUsd = max(0.0, round($realPaid - $newTotal - $alreadyGivenBack, 4));
+        // الدفعات الحقيقية على القديمة، والمبالغ يلي انردت/انحسبت رصيد بمرتجعات عادية سابقة
+        $realPaid = $this->payments->realPaid($old);
+        $alreadyGivenBack = $old->returns()->where('deferred', false)->get()->reduce(
+            fn (Amount $sum, InvoiceReturn $r) => $sum
+                ->plus(new Amount((float) $r->refund_usd, (float) $r->refund_syp))
+                ->plus(new Amount((float) $r->store_credit_usd, (float) $r->store_credit_syp)),
+            Amount::zero()
+        );
 
-        if ($excessUsd <= PaymentStatus::TOLERANCE) {
-            $excessUsd = 0.0;
+        $settles = $realPaid->usd >= $newTotal->usd || $realPaid->syp >= $newTotal->syp;
+        $move = $settles ? $newTotal : $realPaid;
+        $excess = $settles ? $realPaid->minus($newTotal)->minus($alreadyGivenBack) : Amount::zero();
+
+        if ($excess->usd <= PaymentStatus::TOLERANCE || $excess->syp <= 0) {
+            $excess = Amount::zero();
         }
 
         $new = null;
@@ -158,16 +164,16 @@ class InvoiceReissueService
             $new = $this->createReplacement($old, $reason, $remaining->all(), $rate);
         }
 
-        $releaseUsd = $data->settlement === ReturnSettlement::StoreCredit ? $excessUsd : 0.0;
+        $release = $data->settlement === ReturnSettlement::StoreCredit ? $excess : Amount::zero();
 
         if ($new !== null) {
-            $this->payments->transferToReissuedInvoice($old, $new, $moveUsd, $releaseUsd);
-        } elseif ($releaseUsd > 0) {
+            $this->payments->transferToReissuedInvoice($old, $new, $move, $release, $settles);
+        } elseif (! $release->isSettled()) {
             // ما ضل شي: كل الزايد بيصير رصيد
-            $this->payments->transferToReissuedInvoice($old, $old, 0.0, $releaseUsd);
+            $this->payments->transferToReissuedInvoice($old, $old, Amount::zero(), $release);
         }
 
-        $this->settleDeferredReturns($old, $new, $data, $excessUsd, $rate);
+        $this->settleDeferredReturns($old, $new, $data, $excess);
 
         $this->invoices->update($old, [
             'status' => $new !== null ? InvoiceStatus::Replaced : InvoiceStatus::Cancelled,
@@ -195,36 +201,32 @@ class InvoiceReissueService
             'reissue_reason' => $reason,
         ]);
 
-        $realUsd = $adjustedUsd = $realSyp = $adjustedSyp = 0.0;
+        $real = $adjusted = Amount::zero();
 
         foreach ($remaining as ['item' => $item, 'qty' => $qty]) {
-            // بدون أي حركة مخزون
+            // بدون أي حركة مخزون، ونفس أسعار السطر القديم
             $this->invoices->createItem($new, [
-                'product_id' => $item->product_id,
-                'product_name' => $item->product_name,
                 'quantity' => $qty,
-                'cost_price_usd' => $item->cost_price_usd,
-                'real_unit_price_usd' => $item->real_unit_price_usd,
-                'adjusted_unit_price_usd' => $item->adjusted_unit_price_usd,
-            ]);
+            ] + $item->only([
+                'product_id', 'product_name', 'price_tier', 'cost_price_usd',
+                'real_unit_price_usd', 'real_unit_price_syp', 'adjusted_unit_price_usd', 'adjusted_unit_price_syp',
+            ]));
 
-            $realUsd += $qty * (float) $item->real_unit_price_usd;
-            $adjustedUsd += $qty * (float) $item->adjusted_unit_price_usd;
-            $realSyp += $qty * SypRounding::unitPrice($item->real_unit_price_usd, $rate);
-            $adjustedSyp += $qty * SypRounding::unitPrice($item->adjusted_unit_price_usd, $rate);
+            $real = $real->plus($item->realTotal($qty));
+            $adjusted = $adjusted->plus($item->adjustedTotal($qty));
         }
 
         return $this->invoices->update($new, [
-            'real_total_usd' => round($realUsd, 4),
-            'adjusted_total_usd' => round($adjustedUsd, 4),
-            'real_total_syp' => round($realSyp, 2),
-            'adjusted_total_syp' => round($adjustedSyp, 2),
-            'payment_status' => PaymentStatus::resolve(round($adjustedUsd, 4), 0.0),
+            'real_total_usd' => $real->usd,
+            'adjusted_total_usd' => $adjusted->usd,
+            'real_total_syp' => $real->syp,
+            'adjusted_total_syp' => $adjusted->syp,
+            'payment_status' => PaymentStatus::resolve($adjusted, Amount::zero()),
         ]);
     }
 
     /** المرتجعات المؤجلة صار إلها حساب: منسجّل المبلغ الزايد (كاش أو رصيد) على آخر مرتجع */
-    private function settleDeferredReturns(Invoice $old, ?Invoice $new, ReissueInvoiceData $data, float $excessUsd, float $rate): void
+    private function settleDeferredReturns(Invoice $old, ?Invoice $new, ReissueInvoiceData $data, Amount $excess): void
     {
         $deferred = $old->returns()->where('deferred', true)->orderBy('id')->get();
 
@@ -232,17 +234,18 @@ class InvoiceReissueService
             $isLast = $index === $deferred->count() - 1;
             $changes = ['deferred' => false, 'reissued_invoice_id' => $new?->id];
 
-            if ($isLast && $excessUsd > 0) {
+            if ($isLast && ! $excess->isSettled()) {
                 if ($data->settlement === ReturnSettlement::StoreCredit) {
-                    $changes['store_credit_usd'] = $excessUsd;
+                    $changes += ['store_credit_usd' => $excess->usd, 'store_credit_syp' => $excess->syp];
                 } else {
                     $changes += [
-                        'refund_usd' => $excessUsd,
+                        'refund_usd' => $excess->usd,
+                        'refund_syp' => MoneyRounding::syp($excess->syp),
                         'refund_currency' => $data->refundCurrency->value,
                         'refund_method' => $data->refundMethod->value,
                         'refund_amount' => $data->refundCurrency === Currency::Syp
-                            ? SypRounding::round($excessUsd * $rate)
-                            : round($excessUsd, 4),
+                            ? MoneyRounding::syp($excess->syp)
+                            : $excess->usd,
                     ];
                 }
             }
@@ -254,13 +257,13 @@ class InvoiceReissueService
     private function assertFinal(Invoice $invoice): void
     {
         if ($invoice->status === InvoiceStatus::Replaced) {
-            throw ValidationException::withMessages([
-                'invoice' => 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::INVOICE_REPLACED, 'invoice', 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة.'
+            );
         }
 
         if ($invoice->status !== InvoiceStatus::Final) {
-            throw ValidationException::withMessages(['invoice' => 'هالعملية بس للفواتير النهائية.']);
+            throw BusinessException::rule(ErrorCode::INVOICE_NOT_FINAL, 'invoice', 'هالعملية بس للفواتير النهائية.');
         }
     }
 }

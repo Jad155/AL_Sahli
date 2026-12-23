@@ -9,5 +9,5 @@ interface StockMovementRepositoryInterface
 {
     public function create(array $attributes): StockMovement;
 
-    public function paginate(?int $productId, int $perPage): LengthAwarePaginator;
+    public function paginate(array $filters, int $perPage): LengthAwarePaginator;
 }

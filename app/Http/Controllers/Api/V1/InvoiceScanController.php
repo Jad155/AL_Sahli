@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Exceptions\BusinessException;
 use App\Enums\AiScanStatus;
+use App\Enums\PriceTier;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ConfirmScanRequest;
 use App\Http\Requests\ScanInvoiceItemRequest;
@@ -33,6 +34,7 @@ class InvoiceScanController extends Controller
             $request->adjustedPrice(),
             $request->currency(),
             $request->user()->id,
+            $request->priceTier(),
         );
 
         $data = ScanOutcomeResource::make($outcome);
@@ -56,6 +58,7 @@ class InvoiceScanController extends Controller
             (int) $request->validated('product_id'),
             $request->validated('quantity') !== null ? (int) $request->validated('quantity') : null,
             $request->user()->id,
+            PriceTier::tryFrom((string) $request->validated('price_tier')),
         );
 
         return ApiResponse::success(InvoiceResource::make($invoice), 'تم تأكيد الصنف وإضافته للفاتورة.', 201);

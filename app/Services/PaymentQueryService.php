@@ -2,7 +2,10 @@
 
 namespace App\Services;
 
+use App\Support\Amount;
 use App\Support\ApiResponse;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use App\Contracts\Repositories\PaymentRepositoryInterface;
 use App\Models\Customer;
 use App\Models\Invoice;
@@ -28,13 +31,19 @@ class PaymentQueryService
 
     public function collections(CarbonInterface $from, CarbonInterface $to): array
     {
-        return $this->payments->collections($from, $to);
+        $c = $this->payments->collections($from, $to);
+        $usd = fn (array $row) => array_replace($row, array_filter([
+            'amount' => ($row['currency'] ?? null) === 'usd' ? UsdAmount::of($row['amount']) : null,
+            'amount_usd' => UsdAmount::of($row['amount_usd']),
+        ]));
+
+        return array_map(fn (array $rows) => array_map($usd, $rows), $c);
     }
 
     public function customerAccount(Customer $customer): array
     {
         $a = $this->payments->customerAccount($customer->id);
-        $creditSyp = $this->converter->usdToSyp($a['credit_usd']);
+        $creditSyp = MoneyRounding::unitSyp($a['credit_usd'], $this->converter->rate());
 
         return [
             'customer' => [
@@ -57,9 +66,9 @@ class PaymentQueryService
         ];
     }
 
-    public function debts(string $sort, int $perPage): array
+    public function debts(array $filters, string $sort, int $perPage): array
     {
-        $s = $this->payments->debtSummary();
+        $s = $this->payments->debtSummary($filters);
 
         return [
             'summary' => [
@@ -69,13 +78,13 @@ class PaymentQueryService
                 'total_debt' => $this->money($s['debt_usd'], $s['debt_syp']),
                 'overdue_debt' => $this->money($s['overdue_usd'], $s['overdue_syp']),
             ],
-            'debtors' => ApiResponse::page($this->payments->debtors($sort, $perPage)->through(fn ($r) => [
+            'debtors' => ApiResponse::page($this->payments->debtors($filters, $sort, $perPage)->through(fn ($r) => [
                 'customer_id' => (int) $r->customer_id,
                 'customer_name' => $r->customer_name,
                 'customer_phone' => $r->customer_phone,
                 'open_invoices' => (int) $r->open_invoices,
                 'debt' => $this->money((float) $r->debt_usd, (float) $r->debt_syp),
-                'overdue_usd' => round((float) $r->overdue_usd, 2),
+                'overdue_usd' => UsdAmount::of($r->overdue_usd),
                 'oldest_invoice_at' => $r->oldest_invoice_at,
             ])),
         ];
@@ -83,10 +92,7 @@ class PaymentQueryService
 
     private function openInvoice(Invoice $invoice): array
     {
-        $rate = $invoice->sypRate(); // سعر الفاتورة الفعلي (مجموع الليرة المقرّب)
-        $total = (float) $invoice->adjusted_total_usd;
-        $paid = (float) $invoice->paid_usd;
-        $due = max(0.0, $total - $paid);
+        $money = fn (Amount $a) => $this->money($a->usd, $a->syp);
 
         return [
             'id' => $invoice->id,
@@ -95,14 +101,15 @@ class PaymentQueryService
             'due_date' => $invoice->due_date?->toDateString(),
             'is_overdue' => $invoice->due_date !== null && $invoice->due_date->lt(today()),
             'payment_status' => $invoice->payment_status->value,
-            'total' => $this->money($total, $total * $rate),
-            'paid' => $this->money($paid, $paid * $rate),
-            'due' => $this->money($due, $due * $rate),
+            'payment_status_label' => $invoice->payment_status->label(),
+            'total' => $money($invoice->total()),
+            'paid' => $money($invoice->paid()),
+            'due' => $money($invoice->due()),
         ];
     }
 
     private function money(float $usd, float $syp): array
     {
-        return ['usd' => round($usd, 2), 'syp' => round($syp, 2)];
+        return ['usd' => UsdAmount::of($usd), 'syp' => round($syp, 2)];
     }
 }

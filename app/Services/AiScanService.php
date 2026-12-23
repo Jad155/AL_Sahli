@@ -2,14 +2,17 @@
 
 namespace App\Services;
 
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\AiScanRepositoryInterface;
 use App\DTOs\AddInvoiceItemData;
 use App\DTOs\ScanOutcome;
 use App\Enums\AiScanStatus;
 use App\Enums\Currency;
+use App\Enums\PriceTier;
 use App\Enums\StockSource;
 use App\Models\AiScan;
 use App\Models\Invoice;
+use App\Support\ErrorCode;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -33,6 +36,7 @@ class AiScanService
         ?float $adjustedPrice,
         Currency $currency,
         int $userId,
+        ?PriceTier $priceTier = null,
     ): ScanOutcome {
         $this->invoices->ensureEditable($invoice);
 
@@ -48,6 +52,7 @@ class AiScanService
                 currency: $currency,
                 actorId: $userId,
                 stockSource: StockSource::Invoice,
+                priceTier: $priceTier,
             ));
 
             return new ScanOutcome(
@@ -80,6 +85,7 @@ class AiScanService
                     currency: $currency,
                     actorId: $userId,
                     stockSource: StockSource::Ai,
+                    priceTier: $priceTier,
                 ));
             }
         } catch (Throwable $e) {
@@ -114,12 +120,14 @@ class AiScanService
     }
 
     /** تأكيد المستخدم لمرشح من نتيجة مسح لم تُضَف تلقائياً */
-    public function confirm(Invoice $invoice, AiScan $scan, int $productId, ?int $quantity, int $userId): Invoice
+    public function confirm(Invoice $invoice, AiScan $scan, int $productId, ?int $quantity, int $userId, ?PriceTier $priceTier = null): Invoice
     {
         abort_unless((int) $scan->invoice_id === (int) $invoice->id, 404, 'عملية المسح لا تتبع هذه الفاتورة.');
 
         if ($scan->status !== AiScanStatus::NeedsConfirmation) {
-            throw ValidationException::withMessages(['scan' => 'تم التعامل مع عملية المسح هذه مسبقاً.']);
+            throw BusinessException::rule(
+                ErrorCode::SCAN_ALREADY_HANDLED, 'scan', 'تم التعامل مع عملية المسح هذه مسبقاً.'
+            );
         }
 
         $invoice = $this->invoices->addItem($invoice, new AddInvoiceItemData(
@@ -130,6 +138,7 @@ class AiScanService
             currency: Currency::Usd,
             actorId: $userId,
             stockSource: StockSource::Ai,
+            priceTier: $priceTier,
         ));
 
         $this->scans->update($scan, ['status' => AiScanStatus::Confirmed, 'product_id' => $productId]);

@@ -41,7 +41,7 @@ class WarehouseRulesTest extends ApiTestCase
         $this->assertSame(400.0, SypRounding::round(396));
         $this->assertSame(390.0, SypRounding::round(392));
         $this->assertSame(1250.0, SypRounding::round(1248.7));
-        $this->assertSame(395.0, SypRounding::round(395)); // النص بالضبط بيضل
+        $this->assertSame(400.0, SypRounding::round(395)); // 5 وأكثر => لفوق (كانت 395 بتضل 395)
     }
 
     public function test_product_and_invoice_syp_prices_are_multiples_of_ten(): void
@@ -70,6 +70,38 @@ class WarehouseRulesTest extends ApiTestCase
         $this->assertEnvelope($response, true, 200);
         $names = collect($response->json('data'))->pluck('name')->all();
         $this->assertSame(['بشري', 'مخابر', 'أسنان', 'صيادلة', 'مشدات', 'أجهزة طبية'], $names);
+        $keys = collect($response->json('data'))->pluck('key')->all();
+        $this->assertSame(['human', 'labs', 'dental', 'pharmacists', 'braces', 'medical_devices'], $keys);
+    }
+
+    public function test_category_key_is_fixed_and_filters_products(): void
+    {
+        $dental = \App\Models\Category::where('key', 'dental')->firstOrFail();
+
+        // تعديل الاسم ما بيغيّر المفتاح
+        $response = $this->actingAsUser($this->superAdmin())->putJson("/api/v1/categories/{$dental->id}", [
+            'name' => 'طب أسنان', 'key' => 'hacked', 'sort_order' => 3, 'is_active' => true,
+        ]);
+        $this->assertEnvelope($response, true, 200);
+        $response->assertJsonPath('data.key', 'dental');
+        $response->assertJsonPath('data.name', 'طب أسنان');
+
+        // ما بتنحذف
+        $this->assertEnvelope($this->deleteJson("/api/v1/categories/{$dental->id}"), false, 422, 'category_protected');
+
+        // فلترة المنتجات بالمفتاح
+        $list = $this->actingAsUser($this->worker())->getJson('/api/v1/products?category_key=dental&per_page=50');
+        $this->assertPaginatedEnvelope($list);
+        $this->assertNotEmpty($list->json('data.items'));
+        foreach ($list->json('data.items') as $product) {
+            $this->assertSame('dental', $product['category']['key']);
+        }
+
+        $none = $this->getJson('/api/v1/products?category_key=nothing');
+        $this->assertSame([], $none->json('data.items'));
+
+        $search = $this->getJson('/api/v1/products/search?q=غسول&category_key=dental');
+        $this->assertCount(1, $search->json('data'));
     }
 
     // 3) السعر الأول والثاني والتكلفة
@@ -96,13 +128,13 @@ class WarehouseRulesTest extends ApiTestCase
         ]);
 
         $this->assertEnvelope($response, true, 201);
-        $response->assertJsonPath('data.prices.first.usd', 7);
-        $response->assertJsonPath('data.prices.second.usd', 6);
+        $response->assertJsonPath('data.prices.first.usd', 7.0);
+        $response->assertJsonPath('data.prices.second.usd', 6.0);
         $this->assertArrayNotHasKey('cost', $response->json('data.prices'));
         $this->assertSame(4.0, (float) Product::findOrFail($response->json('data.id'))->cost_price_usd);
     }
 
-    public function test_customer_with_second_price_gets_second_price_on_invoice(): void
+    public function test_customer_tier_no_longer_sets_the_invoice_price(): void
     {
         $customer = Customer::where('price_tier', 'second')->firstOrFail();
         $product = $this->product();
@@ -114,8 +146,10 @@ class WarehouseRulesTest extends ApiTestCase
         ]);
 
         $response->assertCreated();
-        $response->assertJsonPath('data.price_tier', 'second');
-        $response->assertJsonPath('data.items.0.adjusted_unit_price.usd', (float) $product->second_price_usd);
+        // السطور الجديدة بتبلّش بالسعر الأول دايماً، والبياع بيبدّل كل سطر لحالو
+        $response->assertJsonPath('data.price_tier', 'first');
+        $response->assertJsonPath('data.items.0.price_tier', 'first');
+        $response->assertJsonPath('data.items.0.adjusted_unit_price.usd', (float) $product->first_price_usd);
     }
 
     // 4) الوركر: فواتير دين بس، بلا تسديد وبلا مرتجعات
@@ -199,10 +233,10 @@ class WarehouseRulesTest extends ApiTestCase
         $response->assertJsonPath('data.status', 'final');
         $response->assertJsonPath('data.total_quantity', 55);
         $this->assertStringStartsWith('PUR-', $response->json('data.purchase_number'));
-        $response->assertJsonPath('data.total.usd', 75);
-        $response->assertJsonPath('data.items.0.unit_cost.usd', 0.5);
-        $response->assertJsonPath('data.items.0.line_total.usd', 25);
-        $response->assertJsonPath('data.items.1.line_total.usd', 50);
+        // الأدمن بيدخّل المبالغ بس ما بترجعلو
+        $this->assertArrayNotHasKey('total', $response->json('data'));
+        $this->assertArrayNotHasKey('unit_cost', $response->json('data.items.0'));
+        $this->assertArrayNotHasKey('line_total', $response->json('data.items.0'));
 
         $product->refresh();
         $this->assertSame($before + 50, $product->stock_quantity);
@@ -218,10 +252,12 @@ class WarehouseRulesTest extends ApiTestCase
             'purchase_invoice_id' => $response->json('data.id'),
         ]);
 
-        // السوبر أدمن نفس الشي
+        // السوبر أدمن بيشوف المبالغ
         $super = $this->actingAsUser($this->superAdmin())->getJson('/api/v1/purchases/'.$response->json('data.id'));
-        $super->assertJsonPath('data.total.usd', 75);
+        $super->assertJsonPath('data.total.usd', 75.0);
         $super->assertJsonPath('data.items.0.unit_cost.usd', 0.5);
+        $super->assertJsonPath('data.items.0.line_total.usd', 25.0);
+        $super->assertJsonPath('data.items.1.line_total.usd', 50.0);
 
         $list = $this->getJson('/api/v1/purchases?search=A-7781');
         $this->assertPaginatedEnvelope($list);
@@ -239,7 +275,7 @@ class WarehouseRulesTest extends ApiTestCase
         ]);
 
         $response->assertCreated();
-        $response->assertJsonPath('data.items.0.unit_cost.usd', 1);
+        $response->assertJsonPath('data.items.0.unit_cost.usd', 1.0);
         $response->assertJsonPath('data.total.syp', 300);
         $response->assertJsonPath('data.items.0.unit_cost.syp', 150);
         $this->assertSame((float) $product->cost_price_usd, (float) $product->fresh()->cost_price_usd);
@@ -279,7 +315,7 @@ class WarehouseRulesTest extends ApiTestCase
         $this->assertSame($stock, $product->stock_quantity);
         $this->assertSame($cost, (float) $product->cost_price_usd);
 
-        $this->assertEnvelope($this->postJson("/api/v1/purchases/{$id}/cancel"), false, 422, 'validation_failed');
+        $this->assertEnvelope($this->postJson("/api/v1/purchases/{$id}/cancel"), false, 422, 'purchase_already_cancelled');
     }
 
     public function test_purchase_validation(): void
@@ -355,7 +391,7 @@ class WarehouseRulesTest extends ApiTestCase
         $response->assertJsonPath('data.payment.due.syp', 0);
 
         $again = $this->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'paid']);
-        $this->assertEnvelope($again, false, 422, 'validation_failed');
+        $this->assertEnvelope($again, false, 422, 'already_paid');
 
         $response = $this->patchJson("/api/v1/invoices/{$invoice->id}/payment-status", ['payment_status' => 'unpaid', 'reason' => 'غلط']);
         $this->assertEnvelope($response, true, 200);
@@ -385,7 +421,7 @@ class WarehouseRulesTest extends ApiTestCase
         ])->assertCreated();
 
         $response = $this->patchJson("/api/v1/invoices/{$a->id}/payment-status", ['payment_status' => 'unpaid']);
-        $this->assertEnvelope($response, false, 422, 'validation_failed');
+        $this->assertEnvelope($response, false, 422, 'payment_shared');
         $this->assertStringContainsString('موزّعة على فواتير تانية', $response->json('message'));
     }
 }

@@ -44,4 +44,9 @@ class EloquentUserRepository implements UserRepositoryInterface
     {
         $user->tokens()->delete();
     }
+
+    public function expireAllTokens(User $user): void
+    {
+        $user->tokens()->update(['expires_at' => now()->subSecond()]);
+    }
 }

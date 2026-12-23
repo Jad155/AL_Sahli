@@ -10,5 +10,6 @@ final readonly class AdjustInvoicePricesData
     public function __construct(
         public Currency $currency,
         public array $prices,
+        public ?string $reason = null,
     ) {}
 }

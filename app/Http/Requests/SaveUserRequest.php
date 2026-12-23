@@ -14,6 +14,20 @@ class SaveUserRequest extends FormRequest
         return true;
     }
 
+    /** PATCH: الحقول يلي ما انبعتت بتضل متل ما هي */
+    protected function prepareForValidation(): void
+    {
+        if ($this->isMethod('patch') && ($user = $this->route('user')) !== null) {
+            $this->mergeIfMissing([
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $user->role->value,
+                'phone' => $user->phone,
+                'is_active' => $user->is_active,
+            ]);
+        }
+    }
+
     public function rules(): array
     {
         $user = $this->route('user');

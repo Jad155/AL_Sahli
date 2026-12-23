@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Enums\Currency;
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,6 +22,7 @@ class ScanInvoiceItemRequest extends FormRequest
             'quantity' => ['nullable', 'integer', 'min:1'],
             'adjusted_unit_price' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', Rule::enum(Currency::class)],
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
         ];
     }
 
@@ -50,6 +52,11 @@ class ScanInvoiceItemRequest extends FormRequest
     public function adjustedPrice(): ?float
     {
         return $this->validated('adjusted_unit_price') !== null ? (float) $this->validated('adjusted_unit_price') : null;
+    }
+
+    public function priceTier(): ?PriceTier
+    {
+        return PriceTier::tryFrom((string) $this->validated('price_tier'));
     }
 
     public function currency(): Currency

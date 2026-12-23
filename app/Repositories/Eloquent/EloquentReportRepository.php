@@ -6,9 +6,12 @@ use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Support\MoneyRounding;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -33,16 +36,21 @@ class EloquentReportRepository implements ReportRepositoryInterface
 
     public function salesSeries(CarbonInterface $from, CarbonInterface $to, string $groupBy): array
     {
-        $period = $groupBy === 'month'
-            ? "DATE_FORMAT(l.event_at, '%Y-%m')"
-            : 'DATE(l.event_at)';
+        // التجميع اليومي بقاعدة البيانات، والأسبوع/الشهر هون (نفس النتيجة على أي قاعدة بيانات)
+        $period = fn (string $day) => match ($groupBy) {
+            'month' => substr($day, 0, 7),
+            'week' => Carbon::parse($day)->startOfWeek(CarbonInterface::SATURDAY)->toDateString(),
+            default => $day,
+        };
 
         return $this->linesQuery($from, $to)
-            ->selectRaw("{$period} AS period, ".$this->aggregates())
+            ->selectRaw('DATE(l.event_at) AS period, '.$this->aggregates())
             ->groupBy('period')
             ->orderBy('period')
             ->get()
-            ->map(fn ($row) => $this->cast($row))
+            ->groupBy(fn ($row) => $period($row->period))
+            ->map(fn (Collection $rows, string $period) => ['period' => $period] + $this->sum($rows))
+            ->values()
             ->all();
     }
 
@@ -97,7 +105,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->where('status', InvoiceStatus::Final->value)
             ->whereBetween('finalized_at', [$from, $to])
             ->whereColumn('adjusted_total_usd', '!=', 'real_total_usd')
-            ->selectRaw('invoices.*, (adjusted_total_usd - real_total_usd) AS gain_usd')
+            ->selectRaw('invoices.*, (adjusted_total_usd - real_total_usd) AS gain_usd, (adjusted_total_syp - real_total_syp) AS gain_syp')
             ->orderByRaw('(adjusted_total_usd - real_total_usd) DESC')
             ->paginate($perPage);
     }
@@ -109,13 +117,13 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->selectRaw('
                 COUNT(*) AS returns_count,
                 COALESCE(SUM(total_usd), 0) AS total_usd,
-                COALESCE(SUM(total_usd * exchange_rate), 0) AS total_syp,
+                COALESCE(SUM(total_syp), 0) AS total_syp,
                 COALESCE(SUM(refund_usd), 0) AS refund_usd,
-                COALESCE(SUM(refund_usd * exchange_rate), 0) AS refund_syp,
+                COALESCE(SUM(refund_syp), 0) AS refund_syp,
                 COALESCE(SUM(store_credit_usd), 0) AS store_credit_usd,
-                COALESCE(SUM(store_credit_usd * exchange_rate), 0) AS store_credit_syp,
+                COALESCE(SUM(store_credit_syp), 0) AS store_credit_syp,
                 COALESCE(SUM(credit_applied_usd), 0) AS credit_applied_usd,
-                COALESCE(SUM(credit_applied_usd * exchange_rate), 0) AS credit_applied_syp
+                COALESCE(SUM(credit_applied_syp), 0) AS credit_applied_syp
             ')
             ->first();
 
@@ -188,7 +196,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
             COALESCE(SUM(adjusted_total_usd), 0) AS total_usd,
             COALESCE(SUM(adjusted_total_syp), 0) AS total_syp,
             COALESCE(SUM(paid_usd), 0) AS paid_usd,
-            COALESCE(SUM(LEAST(adjusted_total_syp, paid_usd * adjusted_total_syp / NULLIF(adjusted_total_usd, 0))), 0) AS paid_syp
+            COALESCE(SUM(paid_syp), 0) AS paid_syp
         ")->first();
 
         return [
@@ -222,9 +230,9 @@ class EloquentReportRepository implements ReportRepositoryInterface
                 SUM(invoices.adjusted_total_usd) AS total_usd,
                 SUM(invoices.adjusted_total_syp) AS total_syp,
                 SUM(invoices.paid_usd) AS paid_usd,
-                SUM(LEAST(invoices.adjusted_total_syp, invoices.paid_usd * invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0))) AS paid_syp,
+                SUM(invoices.paid_syp) AS paid_syp,
                 SUM(invoices.adjusted_total_usd - invoices.paid_usd) AS remaining_usd,
-                SUM(invoices.adjusted_total_syp - LEAST(invoices.adjusted_total_syp, invoices.paid_usd * invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0))) AS remaining_syp,
+                SUM(invoices.adjusted_total_syp - invoices.paid_syp) AS remaining_syp,
                 MIN(invoices.finalized_at) AS oldest_invoice_at
             ");
 
@@ -233,6 +241,107 @@ class EloquentReportRepository implements ReportRepositoryInterface
             : $query->orderByDesc('remaining_usd');
 
         return $query->paginate($perPage);
+    }
+
+    public function stagnantProducts(CarbonInterface $before, array $filters, int $perPage): LengthAwarePaginator
+    {
+        $lastSale = DB::table('invoice_items')
+            ->join('invoices', 'invoices.id', '=', 'invoice_items.invoice_id')
+            ->where('invoices.status', InvoiceStatus::Final->value)
+            ->whereNull('invoices.deleted_at')
+            ->groupBy('invoice_items.product_id')
+            ->selectRaw('invoice_items.product_id, MAX(invoices.finalized_at) AS last_sold_at');
+
+        return Product::query()
+            ->with('category.parent')
+            ->leftJoinSub($lastSale, 'sold', 'sold.product_id', '=', 'products.id')
+            ->select('products.*', 'sold.last_sold_at')
+            ->where('products.is_active', true)
+            ->where('products.stock_quantity', '>', 0)
+            ->whereRaw('COALESCE(sold.last_sold_at, products.created_at) < ?', [$before->toDateTimeString()])
+            ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereIn('products.category_id', $ids))
+            ->orderByRaw('products.stock_quantity * products.cost_price_usd DESC')
+            ->orderBy('products.id')
+            ->paginate($perPage);
+    }
+
+    public function debtAging(array $filters, int $perPage): array
+    {
+        $bounds = array_map(fn (int $days) => today()->subDays($days)->toDateTimeString(), [30, 60, 90]);
+        $due = ['usd' => 'invoices.adjusted_total_usd - invoices.paid_usd', 'syp' => 'invoices.adjusted_total_syp - invoices.paid_syp'];
+        $buckets = [
+            '0_30' => ['invoices.finalized_at >= ?', [$bounds[0]]],
+            '31_60' => ['invoices.finalized_at < ? AND invoices.finalized_at >= ?', [$bounds[0], $bounds[1]]],
+            '61_90' => ['invoices.finalized_at < ? AND invoices.finalized_at >= ?', [$bounds[1], $bounds[2]]],
+            'over_90' => ['invoices.finalized_at < ?', [$bounds[2]]],
+        ];
+
+        $sql = ["COUNT(*) AS invoices_count, SUM({$due['usd']}) AS total_usd, SUM({$due['syp']}) AS total_syp"];
+        $bindings = [];
+        foreach ($buckets as $name => [$when, $values]) {
+            $sql[] = "COUNT(CASE WHEN {$when} THEN 1 END) AS count_{$name}";
+            array_push($bindings, ...$values);
+            foreach ($due as $currency => $amount) {
+                $sql[] = "COALESCE(SUM(CASE WHEN {$when} THEN {$amount} ELSE 0 END), 0) AS {$currency}_{$name}";
+                array_push($bindings, ...$values);
+            }
+        }
+        $sql = implode(', ', $sql);
+
+        return [
+            'total' => $this->debtQuery($filters)->toBase()->selectRaw($sql, $bindings)->first(),
+            'customers' => $this->debtQuery($filters)->toBase()
+                ->join('customers', 'customers.id', '=', 'invoices.customer_id')
+                ->groupBy('invoices.customer_id', 'customers.name', 'customers.shop_name', 'customers.phone')
+                ->selectRaw('invoices.customer_id, customers.name, customers.shop_name, customers.phone, MIN(invoices.finalized_at) AS oldest_invoice_at')
+                ->selectRaw($sql, $bindings)
+                ->orderByDesc('total_usd')
+                ->orderBy('invoices.customer_id')
+                ->paginate($perPage),
+        ];
+    }
+
+    public function priceEdits(CarbonInterface $from, CarbonInterface $to): array
+    {
+        $gain = fn (string $currency, string $sign) => $currency === 'usd'
+            ? "COALESCE(SUM(CASE WHEN i.adjusted_unit_price_usd {$sign} i.real_unit_price_usd THEN i.quantity * (i.adjusted_unit_price_usd - i.real_unit_price_usd) ELSE 0 END), 0)"
+            : "COALESCE(SUM(CASE WHEN i.adjusted_unit_price_usd {$sign} i.real_unit_price_usd THEN i.quantity * (i.adjusted_unit_price_syp - i.real_unit_price_syp) ELSE 0 END), 0)";
+
+        return DB::table('invoice_items AS i')
+            ->join('invoices', 'invoices.id', '=', 'i.invoice_id')
+            ->join('users', 'users.id', '=', 'invoices.seller_id')
+            ->where('invoices.status', InvoiceStatus::Final->value)
+            ->whereNull('invoices.deleted_at')
+            ->whereBetween('invoices.finalized_at', [$from, $to])
+            ->whereColumn('i.adjusted_unit_price_usd', '!=', 'i.real_unit_price_usd')
+            ->groupBy('invoices.seller_id', 'users.name')
+            ->selectRaw("
+                invoices.seller_id, users.name AS seller_name,
+                COUNT(DISTINCT invoices.id) AS invoices_count,
+                COUNT(*) AS edited_lines,
+                COUNT(CASE WHEN i.adjusted_unit_price_usd > i.real_unit_price_usd THEN 1 END) AS increased_lines,
+                COUNT(CASE WHEN i.adjusted_unit_price_usd < i.real_unit_price_usd THEN 1 END) AS decreased_lines,
+                {$gain('usd', '>')} AS increase_usd, {$gain('syp', '>')} AS increase_syp,
+                {$gain('usd', '<')} AS decrease_usd, {$gain('syp', '<')} AS decrease_syp
+            ")
+            ->orderByDesc('edited_lines')
+            ->orderBy('invoices.seller_id')
+            ->get()
+            ->all();
+    }
+
+    public function categoryTotals(CarbonInterface $from, CarbonInterface $to): array
+    {
+        return $this->linesQuery($from, $to)
+            ->leftJoin('products', 'products.id', '=', 'l.product_id')
+            ->leftJoin('categories', 'categories.id', '=', 'products.category_id')
+            ->leftJoin('categories AS main', 'main.id', '=', DB::raw('COALESCE(categories.parent_id, categories.id)'))
+            ->groupBy('main.id', 'main.key', 'main.name')
+            ->selectRaw('main.id AS category_id, main.key AS category_key, main.name AS category_name, '.$this->aggregates())
+            ->orderByRaw(self::PROFIT_SQL.' DESC')
+            ->get()
+            ->map(fn ($row) => $this->cast($row))
+            ->all();
     }
 
     /** الفواتير النهائية يلي عليها دين كامل أو دفعة جزئية */
@@ -244,6 +353,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->whereIn('invoices.payment_status', ($filters['status'] ?? null) ? [$filters['status']] : ['unpaid', 'partial'])
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('invoices.customer_id', $v))
             ->when($filters['seller_id'] ?? null, fn ($q, $v) => $q->where('invoices.seller_id', $v))
+            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '>=', $v))
+            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '<=', $v))
             ->when($filters['customer_name'] ?? null, fn ($q, $term) => $q->whereHas(
                 'customer',
                 fn ($c) => $c->where(fn ($w) => $w->where('name', 'like', "%{$term}%")->orWhere('shop_name', 'like', "%{$term}%"))
@@ -271,6 +382,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
                 invoice_items.quantity AS cost_qty,
                 invoice_items.adjusted_unit_price_usd AS adjusted_price,
                 invoice_items.real_unit_price_usd AS real_price,
+                invoice_items.adjusted_unit_price_syp AS adjusted_price_syp,
+                invoice_items.real_unit_price_syp AS real_price_syp,
                 invoice_items.cost_price_usd AS cost_price,
                 invoices.exchange_rate AS rate,
                 invoices.finalized_at AS event_at
@@ -293,6 +406,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
                 CASE WHEN invoice_return_items.restocked = 1 THEN -invoice_return_items.quantity ELSE 0 END AS cost_qty,
                 invoice_return_items.adjusted_unit_price_usd AS adjusted_price,
                 invoice_return_items.real_unit_price_usd AS real_price,
+                invoice_return_items.adjusted_unit_price_syp AS adjusted_price_syp,
+                invoice_return_items.real_unit_price_syp AS real_price_syp,
                 invoice_return_items.cost_price_usd AS cost_price,
                 invoices.exchange_rate AS rate,
                 invoice_returns.returned_at AS event_at
@@ -310,9 +425,18 @@ class EloquentReportRepository implements ReportRepositoryInterface
             COALESCE(SUM(l.qty * l.adjusted_price), 0) AS adjusted_usd,
             COALESCE(SUM(l.qty * l.real_price), 0) AS real_usd,
             COALESCE(SUM(l.cost_qty * l.cost_price), 0) AS cost_usd,
-            COALESCE(SUM(l.qty * l.adjusted_price * l.rate), 0) AS adjusted_syp,
-            COALESCE(SUM(l.qty * l.real_price * l.rate), 0) AS real_syp,
+            COALESCE(SUM(l.qty * l.adjusted_price_syp), 0) AS adjusted_syp,
+            COALESCE(SUM(l.qty * l.real_price_syp), 0) AS real_syp,
             COALESCE(SUM(l.cost_qty * l.cost_price * l.rate), 0) AS cost_syp";
+    }
+
+    /** جمع أكتر من سطر قبل التقريب */
+    private function sum(Collection $rows): array
+    {
+        return $this->cast((object) array_map(
+            fn (string $key) => $rows->sum($key),
+            array_combine([...self::INTS, ...self::FLOATS], [...self::INTS, ...self::FLOATS]),
+        ));
     }
 
     private function cast(?object $row): array
@@ -325,7 +449,9 @@ class EloquentReportRepository implements ReportRepositoryInterface
         foreach (self::FLOATS as $key) {
             $data[$key] = (float) ($data[$key] ?? 0);
         }
-        foreach (['product_id', 'seller_id', 'customer_id'] as $key) {
+        // التكلفة محفوظة بالدولار بس، فقيمتها بالليرة بتتقرب متل باقي المبالغ
+        $data['cost_syp'] = MoneyRounding::syp($data['cost_syp']);
+        foreach (['product_id', 'seller_id', 'customer_id', 'category_id'] as $key) {
             if (isset($data[$key])) {
                 $data[$key] = (int) $data[$key];
             }

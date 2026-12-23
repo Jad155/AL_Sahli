@@ -14,10 +14,10 @@ use App\Http\Resources\ProductSuggestionResource;
 use App\Models\Product;
 use App\Services\ProductLookupService;
 use App\Services\ProductService;
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class ProductController extends Controller
 {
@@ -26,16 +26,14 @@ class ProductController extends Controller
         private readonly ProductLookupService $lookup,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         return ApiResponse::paginated($this->service->list([
-            'search' => $request->query('search'),
-            'category_id' => $request->query('category_id'),
-            'manufacturer' => $request->query('manufacturer'),
-            'low_stock' => $request->boolean('low_stock'),
             // الوركر بيشوف المنتجات الفعّالة بس
             'active_only' => $request->user()->role === UserRole::Worker || $request->boolean('active_only'),
-        ], $this->perPage($request)), ProductResource::class);
+        ] + $request->filters(
+            'search', 'category_id', 'category_key', 'manufacturer', 'low_stock', 'is_active', // category_key: human | labs | dental | ...
+        ), $this->perPage($request)), ProductResource::class);
     }
 
     /** بحث فوري أثناء الكتابة (اسم / رمز / باركود / شركة) - قائمة بدون صفحات */
@@ -43,6 +41,7 @@ class ProductController extends Controller
     {
         $products = $this->service->search($request->term(), [
             'category_id' => $request->validated('category_id'),
+            'category_key' => $request->validated('category_key'),
             'active_only' => $request->user()->role === UserRole::Worker,
         ], $request->limit());
 

@@ -8,7 +8,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 interface CustomerRepositoryInterface
 {
     /** search = الاسم أو اسم المحل أو الهاتف، price_tier = فئة السعر (first|second) */
-    public function paginate(?string $search, ?string $priceTier, int $perPage): LengthAwarePaginator;
+    public function paginate(array $filters, int $perPage): LengthAwarePaginator;
 
     public function find(int $id): ?Customer;
 

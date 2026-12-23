@@ -3,16 +3,18 @@
 namespace App\Http\Resources;
 
 use App\Enums\InvoiceStatus;
-use App\Enums\PaymentStatus;
+use App\Enums\Currency;
+use App\Models\InvoiceAudit;
 use App\Models\InvoiceItem;
 use App\Models\PaymentAllocation;
-use App\Support\SypRounding;
+use App\Support\Amount;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * الليرة: سعر الوحدة مقرّب (SypRounding)، ومجموع البند = سعر الوحدة المقرّب × الكمية،
- * ومجموع الفاتورة = مجموع البنود المقرّبة. الدولار بدون تقريب.
+ * الليرة: سعر الوحدة مقرّب (MoneyRounding)، ومجموع البند = سعر الوحدة المقرّب × الكمية،
+ * ومجموع الفاتورة = مجموع البنود المقرّبة. الدولار بخانتين.
  *
  * السعر قبل الزيادة (real_*) بيرجع للسوبر أدمن بس. الأدمن والوركر بيرجعلهم السعر مع الزيادة (adjusted_*) بس.
  *
@@ -24,21 +26,13 @@ class InvoiceResource extends JsonResource
     {
         $rate = (float) $this->exchange_rate;
         $showReal = (bool) $request->user()?->role->canViewPriceBeforeIncrease();
-        $sypRate = $this->sypRate();
-        $unit = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
-        $line = fn (int $qty, $usd) => [
-            'usd' => round($qty * (float) $usd, 4),
-            'syp' => round($qty * SypRounding::unitPrice($usd, $rate), 2),
-        ];
-        // مبالغ الدفع بالليرة بسعر الفاتورة الفعلي (حتى دفع المجموع المقرّب = مسدّد بالكامل)
-        $money = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => round((float) $usd * $sypRate, 2)];
+        // الليرة محفوظة مع كل مبلغ، ما منحسبها من الدولار هون
+        $money = fn ($usd, $syp) => ['usd' => UsdAmount::of($usd), 'syp' => (float) $syp];
+        $amount = fn (Amount $a) => $money($a->usd, $a->syp);
 
-        $totalUsd = (float) $this->adjusted_total_usd;
-        $totalSyp = (float) $this->adjusted_total_syp;
-        $paidUsd = (float) $this->paid_usd;
-        $paidSyp = min($totalSyp, round($paidUsd * $sypRate, 2));
-        $dueUsd = max(0.0, round($totalUsd - $paidUsd, 4));
-        $dueSyp = $this->payment_status === PaymentStatus::Paid ? 0.0 : max(0.0, round($totalSyp - $paidSyp, 2));
+        $total = $this->total();
+        $paid = $this->paid();
+        $due = $this->due();
 
         $windowDays = (int) config('returns.window_days');
         $deadline = $this->finalized_at?->copy()->addDays($windowDays)->endOfDay();
@@ -64,21 +58,24 @@ class InvoiceResource extends JsonResource
                 'name' => $this->seller->name,
             ]),
             'totals' => [
-                'real' => $this->when($showReal, fn () => ['usd' => round((float) $this->real_total_usd, 4), 'syp' => (float) $this->real_total_syp]),
-                'adjusted' => ['usd' => round($totalUsd, 4), 'syp' => $totalSyp],
+                'real' => $this->when($showReal, fn () => $money($this->real_total_usd, $this->real_total_syp)),
+                'adjusted' => $amount($total),
             ],
+            'payment_status' => $this->payment_status->value,
+            'payment_status_label' => $this->payment_status->label(),
             'payment' => [
                 'status' => $this->payment_status->value,
-                'paid' => ['usd' => round($paidUsd, 4), 'syp' => $paidSyp],
-                'due' => ['usd' => $dueUsd, 'syp' => $dueSyp],
+                'status_label' => $this->payment_status->label(),
+                'paid' => $amount($paid),
+                'due' => $amount($due),
                 // "دفع 100 من 200"
                 'summary' => sprintf(
                     'دفع %s من %s $ (%s من %s ل.س)',
-                    $this->num($paidUsd), $this->num($totalUsd), $this->num($paidSyp), $this->num($totalSyp)
+                    $this->num($paid->usd), $this->num($total->usd), $this->num($paid->syp), $this->num($total->syp)
                 ),
                 'due_date' => $this->due_date?->toDateString(),
                 'is_overdue' => $this->due_date !== null
-                    && $dueUsd > 0.01
+                    && ! $due->isSettled()
                     && $this->due_date->lt(today()),
             ],
             'returns' => [
@@ -87,7 +84,7 @@ class InvoiceResource extends JsonResource
                 'is_window_open' => $this->status === InvoiceStatus::Final
                     && $deadline !== null
                     && now()->lte($deadline),
-                'returned' => $money($this->returned_usd),
+                'returned' => $money($this->returned_usd, $this->returned_syp),
             ],
             // الفاتورة البديلة (بعد مرتجع أو تسديد دين)
             'reissue' => [
@@ -109,25 +106,42 @@ class InvoiceResource extends JsonResource
                     'product_id' => $item->product_id,
                     'product_name' => $item->product_name,
                     'quantity' => $item->quantity,
+                    'price_tier' => $item->price_tier->value,
+                    'category_key' => $item->product?->mainCategoryKey(), // مفتاح الفئة الرئيسية
                     'returned_quantity' => (int) $item->returned_quantity,
                     'returnable_quantity' => $item->quantity - (int) $item->returned_quantity,
-                    'real_unit_price' => $showReal ? $unit($item->real_unit_price_usd) : null,
-                    'adjusted_unit_price' => $unit($item->adjusted_unit_price_usd),
-                    'real_line_total' => $showReal ? $line($item->quantity, $item->real_unit_price_usd) : null,
-                    'adjusted_line_total' => $line($item->quantity, $item->adjusted_unit_price_usd),
+                    'real_unit_price' => $showReal ? $money($item->real_unit_price_usd, $item->real_unit_price_syp) : null,
+                    'adjusted_unit_price' => $money($item->adjusted_unit_price_usd, $item->adjusted_unit_price_syp),
+                    'real_line_total' => $showReal ? $amount($item->realTotal()) : null,
+                    'adjusted_line_total' => $amount($item->adjustedTotal()),
                 ], fn ($value, $key) => $showReal || ! str_starts_with($key, 'real_'), ARRAY_FILTER_USE_BOTH)
             )->all()),
             'payments' => $this->whenLoaded('allocations', fn () => $this->allocations->map(
                 fn (PaymentAllocation $a) => [
                     'payment_id' => $a->payment_id,
-                    'amount' => $money($a->amount_usd),
+                    'amount' => $amount($a->money()),
                     'currency' => $a->payment?->currency->value,
-                    'original_amount' => $a->payment !== null ? (float) $a->payment->amount : null,
+                    'original_amount' => match ($a->payment?->currency) {
+                        null => null,
+                        Currency::Usd => UsdAmount::of($a->payment->amount),
+                        Currency::Syp => (float) $a->payment->amount,
+                    },
                     'method' => $a->payment?->method->value,
                     'paid_at' => $a->payment?->paid_at->toIso8601String(),
                     'is_voided' => $a->payment?->voided_at !== null,
                 ]
             )->all()),
+            // الإلغاء والتعديل بعد الإنهاء وإبطال الدفعات (الأحدث أولاً)
+            'history' => $this->whenLoaded('audits', fn () => $this->audits->map(fn (InvoiceAudit $a) => [
+                'action' => $a->action->value,
+                'action_label' => $a->action->label(),
+                'reason' => $a->reason,
+                'user' => $a->user ? ['id' => $a->user->id, 'name' => $a->user->name] : null, // null = النظام
+                'payment_id' => $a->payment_id,
+                'at' => $a->created_at->toIso8601String(),
+            ])->all()),
+            // المسودة بتنلغى لحالها بهالوقت إذا ما خلصت (null للفواتير النهائية)
+            'expires_at' => $this->expires_at?->toIso8601String(),
             'finalized_at' => $this->finalized_at?->toIso8601String(),
             'created_at' => $this->created_at->toIso8601String(),
         ];

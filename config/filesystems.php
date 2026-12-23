@@ -28,6 +28,9 @@ return [
     |
     */
 
+    // وين بتنحفظ صور المنتجات: public (محلي) أو s3
+    'images_disk' => env('IMAGES_DISK', 'public'),
+
     'disks' => [
 
         'local' => [
@@ -47,6 +50,22 @@ return [
             'report' => false,
         ],
 
+        // النسخ الاحتياطية: bucket خاص (private) برّا Railway، مثلاً Cloudflare R2 أو Backblaze B2 أو AWS S3
+        'backups' => [
+            'driver' => 's3',
+            'key' => env('BACKUP_S3_KEY'),
+            'secret' => env('BACKUP_S3_SECRET'),
+            'region' => env('BACKUP_S3_REGION', 'auto'),
+            'bucket' => env('BACKUP_S3_BUCKET'),
+            'endpoint' => env('BACKUP_S3_ENDPOINT'),
+            'use_path_style_endpoint' => env('BACKUP_S3_PATH_STYLE', true),
+            // مخازن غير AWS (R2 / B2) ما بتدعم الـ checksum الجديد تبع الـ SDK
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'throw' => true,
+            'report' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),
@@ -56,7 +75,10 @@ return [
             'url' => env('AWS_URL'),
             'endpoint' => env('AWS_ENDPOINT'),
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
-            'throw' => false,
+            // مخازن غير AWS (R2 / B2) ما بتدعم الـ checksum الجديد تبع الـ SDK
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'throw' => true,
             'report' => false,
         ],
 

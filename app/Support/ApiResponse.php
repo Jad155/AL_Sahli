@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Exceptions\BusinessException;
+use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -11,6 +12,7 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
@@ -30,6 +32,7 @@ final class ApiResponse
     public const MSG_UPDATED = 'تم التعديل بنجاح.';
     public const MSG_DONE = 'تمت العملية بنجاح.';
     public const MSG_UNAUTHENTICATED = 'انتهت الجلسة، سجّل الدخول مجدداً.';
+    public const MSG_ACCOUNT_DISABLED = 'هذا الحساب موقوف، راجع المدير.';
     public const MSG_FORBIDDEN = 'ليس لديك صلاحية لتنفيذ هذا الإجراء.';
     public const MSG_TOO_MANY = 'طلبات كثيرة جداً، انتظر قليلاً ثم حاول مجدداً.';
     public const MSG_SERVER_ERROR = 'حدث خطأ في الخادم، حاول لاحقاً.';
@@ -45,6 +48,8 @@ final class ApiResponse
         'Payment' => 'الدفعة غير موجودة.',
         'AiScan' => 'عملية المسح غير موجودة.',
         'Category' => 'الفئة غير موجودة.',
+        'PurchaseInvoice' => 'فاتورة الشراء غير موجودة.',
+        'ProductImage' => 'الصورة غير موجودة.',
     ];
 
     public static function success(mixed $data = null, string $message = self::MSG_DONE, int $status = 200): JsonResponse
@@ -120,7 +125,7 @@ final class ApiResponse
         }
 
         if ($e instanceof AuthenticationException) {
-            return self::error(self::MSG_UNAUTHENTICATED, 401, ErrorCode::UNAUTHENTICATED);
+            return self::unauthenticated();
         }
 
         if ($e instanceof AuthorizationException) {
@@ -154,13 +159,24 @@ final class ApiResponse
                 403 => self::error(self::userMessage($e, self::MSG_FORBIDDEN), 403, ErrorCode::FORBIDDEN),
                 404 => self::error(self::userMessage($e, 'الرابط المطلوب غير موجود.'), 404, ErrorCode::NOT_FOUND),
                 429 => self::error(self::MSG_TOO_MANY, 429, ErrorCode::TOO_MANY_REQUESTS),
-                default => self::error(self::userMessage($e, self::genericMessage($status)), $status),
+                default => self::error(self::userMessage($e, self::genericMessage($status)), $status, self::genericCode($status)),
             };
 
             return self::withHeaders($response, $e->getHeaders());
         }
 
         return self::error(self::MSG_SERVER_ERROR, 500, ErrorCode::SERVER_ERROR);
+    }
+
+    /** التوكن ما عاد شغّال: إذا السبب إن الحساب توقّف منقولها، وإلا الجلسة خلصت */
+    private static function unauthenticated(): JsonResponse
+    {
+        $token = request()->bearerToken();
+        $user = $token ? PersonalAccessToken::findToken($token)?->tokenable : null;
+
+        return $user instanceof User && ! $user->is_active
+            ? self::error(self::MSG_ACCOUNT_DISABLED, 403, ErrorCode::ACCOUNT_DISABLED)
+            : self::error(self::MSG_UNAUTHENTICATED, 401, ErrorCode::UNAUTHENTICATED);
     }
 
     private static function modelNotFound(ModelNotFoundException $e): JsonResponse
@@ -189,6 +205,18 @@ final class ApiResponse
         return $message !== '' && preg_match('/\p{Arabic}/u', $message) === 1 ? $message : $fallback;
     }
 
+    private static function genericCode(int $status): string
+    {
+        return match ($status) {
+            405 => ErrorCode::METHOD_NOT_ALLOWED,
+            409 => ErrorCode::CONFLICT,
+            413 => ErrorCode::PAYLOAD_TOO_LARGE,
+            415 => ErrorCode::UNSUPPORTED_MEDIA_TYPE,
+            503 => ErrorCode::SERVICE_BUSY,
+            default => $status >= 500 ? ErrorCode::SERVER_ERROR : ErrorCode::BAD_REQUEST,
+        };
+    }
+
     private static function genericMessage(int $status): string
     {
         return match ($status) {
@@ -214,11 +242,14 @@ final class ApiResponse
 
     private static function json(bool $success, int $status, string $message, mixed $data): JsonResponse
     {
-        return new JsonResponse([
+        $response = new JsonResponse([
             'success' => $success,
             'code' => $status,
             'message' => $message,
             'data' => $data,
         ], $status, [], JSON_UNESCAPED_UNICODE);
+
+        // الدولار بخانتين بالضبط (1.80)
+        return $response->setJson(UsdAmount::unwrap((string) $response->getContent()));
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ChangePaymentStatusRequest;
@@ -16,7 +17,6 @@ use App\Services\PaymentQueryService;
 use App\Services\InvoiceService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class PaymentController extends Controller
 {
@@ -25,10 +25,10 @@ class PaymentController extends Controller
         private readonly PaymentQueryService $queries,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         return ApiResponse::paginated($this->queries->list(
-            $request->only(['customer_id', 'method', 'date_from', 'date_to', 'voided']),
+            $request->filters('customer_id', 'received_by', 'method', 'date_from', 'date_to', 'voided'),
             $this->perPage($request),
         ), PaymentResource::class);
     }

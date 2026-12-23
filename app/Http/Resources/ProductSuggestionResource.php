@@ -6,7 +6,8 @@ use App\Enums\PriceTier;
 use App\Models\Product;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
-use App\Support\SypRounding;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -30,12 +31,13 @@ class ProductSuggestionResource extends JsonResource
             'product_code' => $this->product_code,
             'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
+            'category_key' => $this->mainCategoryKey(),
             'image_url' => app(ImageUploader::class)->url($this->image_path),
             'price' => [
                 'tier' => $tier->value,
                 'tier_label' => $tier->label(),
-                'usd' => round($usd, 4),
-                'syp' => SypRounding::unitPrice($usd, app(CurrencyConverter::class)->rate()),
+                'usd' => UsdAmount::of($usd),
+                'syp' => MoneyRounding::unitSyp($usd, app(CurrencyConverter::class)->rate()),
             ],
             'stock_quantity' => $this->stock_quantity,
             'is_low_stock' => $this->isLowStock(),

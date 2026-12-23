@@ -17,8 +17,8 @@ class ReportRangeRequest extends FormRequest
     {
         return [
             'from' => ['nullable', 'date'],
-            'to' => ['nullable', 'date', 'after_or_equal:from'],
-            'group' => ['nullable', Rule::in(['day', 'month'])],
+            'to' => ['nullable', 'date', Rule::when($this->filled('from'), 'after_or_equal:from')],
+            'group' => ['nullable', Rule::in(['day', 'week', 'month'])],
             'sort' => ['nullable', Rule::in(['profit', 'quantity', 'revenue'])],
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
         ];
@@ -37,16 +37,16 @@ class ReportRangeRequest extends FormRequest
 
     public function group(): string
     {
-        return $this->input('group', 'day');
+        return $this->validated('group') ?? 'day';
     }
 
     public function sort(): string
     {
-        return $this->input('sort', 'profit');
+        return $this->validated('sort') ?? 'profit';
     }
 
     public function limit(): int
     {
-        return (int) $this->input('limit', 10);
+        return (int) ($this->validated('limit') ?? 10);
     }
 }

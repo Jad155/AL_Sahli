@@ -22,6 +22,12 @@ enum UserRole: string
         return $this !== self::Worker;
     }
 
+    /** إضافة فئة رئيسية وتحديد أسماء السعر الأول والثاني */
+    public function canManageMainCategories(): bool
+    {
+        return $this === self::SuperAdmin;
+    }
+
     public function canViewCostPrice(): bool
     {
         return $this === self::SuperAdmin;
@@ -42,7 +48,7 @@ enum UserRole: string
         return $this === self::SuperAdmin;
     }
 
-    /** فواتير الشراء (إدخال بضاعة للمستودع، مع أسعار كل سطر والمجموع): السوبر أدمن والأدمن */
+    /** فواتير الشراء (إدخال بضاعة للمستودع): السوبر أدمن والأدمن. المبالغ بيشوفها السوبر أدمن بس */
     public function canManagePurchases(): bool
     {
         return $this !== self::Worker;

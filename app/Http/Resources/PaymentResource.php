@@ -2,7 +2,8 @@
 
 namespace App\Http\Resources;
 
-use App\Services\CurrencyConverter;
+use App\Enums\Currency;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -11,8 +12,6 @@ class PaymentResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $converter = app(CurrencyConverter::class);
-
         return [
             'id' => $this->id,
             'customer' => $this->whenLoaded('customer', fn () => $this->customer
@@ -22,10 +21,10 @@ class PaymentResource extends JsonResource
                 ? ['id' => $this->receiver->id, 'name' => $this->receiver->name]
                 : null),
             'currency' => $this->currency->value,
-            'amount' => (float) $this->amount,
+            'amount' => $this->currency === Currency::Usd ? UsdAmount::of($this->amount) : (float) $this->amount,
             'value' => [
-                'usd' => round((float) $this->amount_usd, 4),
-                'syp' => $converter->usdToSyp($this->amount_usd, (float) $this->exchange_rate),
+                'usd' => UsdAmount::of($this->amount_usd),
+                'syp' => (float) $this->amount_syp,
             ],
             'exchange_rate' => (float) $this->exchange_rate,
             'method' => $this->method->value,
@@ -38,7 +37,8 @@ class PaymentResource extends JsonResource
                 fn ($a) => [
                     'invoice_id' => $a->invoice_id,
                     'invoice_number' => $a->invoice?->invoice_number,
-                    'amount_usd' => round((float) $a->amount_usd, 4),
+                    'amount_usd' => UsdAmount::of($a->amount_usd),
+                    'amount_syp' => (float) $a->amount_syp,
                 ]
             )->all()),
         ];

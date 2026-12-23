@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\DTOs\CreateInvoiceData;
 use App\DTOs\InvoiceItemData;
+use App\DTOs\PaymentData;
 use App\DTOs\PaymentPlanData;
 use App\DTOs\ReissueInvoiceData;
 use App\DTOs\SettleInvoiceData;
@@ -19,6 +20,7 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\InvoiceReissueService;
 use App\Services\InvoiceService;
+use App\Services\PaymentService;
 use Illuminate\Database\Seeder;
 
 /**
@@ -30,7 +32,7 @@ class DemoInvoiceSeeder extends Seeder
 {
     private const MARK = '[تجريبي]';
 
-    public function run(InvoiceService $invoices, InvoiceReissueService $reissue): void
+    public function run(InvoiceService $invoices, InvoiceReissueService $reissue, PaymentService $payments): void
     {
         if (Invoice::withTrashed()->where('notes', 'like', '%'.self::MARK.'%')->exists()) {
             return;
@@ -48,7 +50,7 @@ class DemoInvoiceSeeder extends Seeder
             $invoice = $invoices->create(new CreateInvoiceData(
                 customerId: $customerId,
                 sellerId: $seller,
-                priceTier: null, // حسب فئة سعر الزبون
+                priceTier: null, // السعر الأول
                 currency: $currency,
                 notes: self::MARK,
                 items: array_map(fn ($i) => new InvoiceItemData($product($i[0]), $i[1], $i[2] ?? null), $items),
@@ -61,9 +63,12 @@ class DemoInvoiceSeeder extends Seeder
             return $invoice->refresh();
         };
 
-        $full = fn (Currency $c = Currency::Usd) => new PaymentPlanData(PaymentMode::Full, null, $c, PaymentMethod::Cash, null, null);
-        $partial = fn (float $amount, Currency $c, ?string $due) => new PaymentPlanData(PaymentMode::Partial, $amount, $c, PaymentMethod::Cash, $due, null);
-        $debt = fn (?string $due) => new PaymentPlanData(PaymentMode::Debt, null, Currency::Usd, PaymentMethod::Cash, $due, null);
+        $full = fn (Currency $c = Currency::Usd) => new PaymentPlanData(PaymentMode::Full, $c, PaymentMethod::Cash, null, null);
+        // دفعة جزئية = بيع دين وبعدين دفعة على الفاتورة
+        $payLater = fn (Invoice $invoice, float $amount, Currency $c) => $payments->payInvoice(
+            $invoice, new PaymentData($amount, $c, PaymentMethod::Cash, null, $admin)
+        );
+        $debt = fn (?string $due) => new PaymentPlanData(PaymentMode::Debt, Currency::Usd, PaymentMethod::Cash, $due, null);
 
         // 1) صيدلية النور - مدفوعة كاملة بالدولار (وركر 1)
         $sell($worker1, $customer('0500000000'), [['MED-001', 20], ['MED-004', 10], ['MED-012', 30]], $full(), 12);
@@ -72,7 +77,7 @@ class DemoInvoiceSeeder extends Seeder
         $sell($worker1, $customer('0966555111'), [['MED-001', 2], ['SUP-001', 1], ['DEV-004', 1]], $full(Currency::Syp), 9);
 
         // 3) طبيبة - دفعة جزئية 20$ (وركر 2)
-        $sell($worker2, $customer('0500000001'), [['DEV-001', 1], ['MED-006', 2]], $partial(20, Currency::Usd, now()->addDays(20)->toDateString()), 7);
+        $payLater($sell($worker2, $customer('0500000001'), [['DEV-001', 1], ['MED-006', 2]], $debt(now()->addDays(20)->toDateString()), 7), 20, Currency::Usd);
 
         // 4) صيدلية الشام - دين كامل ومتأخر (أدمن)
         $sell($admin, $customer('0944333444'), [['MED-002', 30], ['MED-011', 20], ['SUP-005', 5]], $debt(now()->subDays(3)->toDateString()), 25);
@@ -81,7 +86,7 @@ class DemoInvoiceSeeder extends Seeder
         $sell($worker2, $customer('0988777666'), [['CARE-003', 2], ['CARE-004', 1], ['MED-009', 1]], $full(), 4);
 
         // 6) صيدلية الياسمين - دفعة جزئية بالليرة (أدمن)
-        $sell($admin, $customer('0944111222'), [['SUP-003', 4], ['SUP-004', 50], ['SUP-002', 10]], $partial(3000, Currency::Syp, now()->addDays(10)->toDateString()), 3, Currency::Syp);
+        $payLater($sell($admin, $customer('0944111222'), [['SUP-003', 4], ['SUP-004', 50], ['SUP-002', 10]], $debt(now()->addDays(10)->toDateString()), 3, Currency::Syp), 3000, Currency::Syp);
 
         // 7) طالبة - دين (وركر 1)
         $sell($worker1, $customer('0966555222'), [['MED-010', 1], ['MED-009', 2]], $debt(now()->addDays(30)->toDateString()), 2);

@@ -3,9 +3,13 @@
 namespace App\Services;
 
 use App\Support\ApiResponse;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Models\Invoice;
+use App\Models\Product;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class ReportService
@@ -14,6 +18,7 @@ class ReportService
         private readonly ReportRepositoryInterface $reports,
         private readonly ExchangeRateService $rates,
         private readonly CurrencyConverter $converter,
+        private readonly CategoryFilter $categories,
     ) {}
 
     public function dashboard(CarbonInterface $from, CarbonInterface $to): array
@@ -53,9 +58,17 @@ class ReportService
 
     public function sellers(CarbonInterface $from, CarbonInterface $to): array
     {
+        $rows = $this->reports->sellers($from, $to);
+        $total = array_sum(array_column($rows, 'adjusted_usd'));
+
         return array_map(
-            fn (array $row) => ['seller_id' => $row['seller_id'], 'seller_name' => $row['seller_name']] + $this->summarize($row),
-            $this->reports->sellers($from, $to)
+            fn (array $row) => [
+                'seller_id' => $row['seller_id'],
+                'seller_name' => $row['seller_name'],
+                // حصته من كل المبيعات بالفترة
+                'sales_share_percent' => $total > 0 ? round($row['adjusted_usd'] / $total * 100, 2) : null,
+            ] + $this->summarize($row),
+            $rows
         );
     }
 
@@ -78,7 +91,7 @@ class ReportService
             'finalized_at' => $i->finalized_at?->toIso8601String(),
             'real_total' => $this->money((float) $i->real_total_usd, (float) $i->real_total_syp),
             'adjusted_total' => $this->money((float) $i->adjusted_total_usd, (float) $i->adjusted_total_syp),
-            'gain' => $this->money((float) $i->gain_usd, $this->converter->usdToSyp($i->gain_usd, (float) $i->exchange_rate)),
+            'gain' => $this->money((float) $i->gain_usd, (float) $i->gain_syp),
         ]);
     }
 
@@ -142,12 +155,87 @@ class ReportService
         ]);
     }
 
+    /** الجامد: موجود بالمخزون وما انباع من $days يوم (أو ما انباع أبداً ومضاف من قبلها) */
+    public function stagnantProducts(int $days, array $filters, int $perPage): LengthAwarePaginator
+    {
+        $page = $this->reports->stagnantProducts(now()->subDays($days), $this->categories->resolve($filters), $perPage);
+
+        return $page->through(function (Product $p) {
+            $last = $p->last_sold_at ? Carbon::parse($p->last_sold_at) : null;
+            $value = (float) MoneyRounding::times((float) $p->cost_price_usd, $p->stock_quantity);
+
+            return [
+                'product_id' => $p->id,
+                'name' => $p->name,
+                'product_code' => $p->product_code,
+                'category_key' => $p->mainCategoryKey(),
+                'stock_quantity' => $p->stock_quantity,
+                'stock_value' => $this->money($value, MoneyRounding::unitSyp($value, $this->converter->rate())), // بالتكلفة
+                'last_sold_at' => $last?->toIso8601String(),
+                'days_without_sale' => (int) ($last ?? $p->created_at)->diffInDays(now()),
+            ];
+        });
+    }
+
+    public function debtAging(array $filters, int $perPage): array
+    {
+        ['total' => $total, 'customers' => $customers] = $this->reports->debtAging($filters, $perPage);
+        $labels = ['0_30' => 'لحد 30 يوم', '31_60' => 'من 31 لـ 60 يوم', '61_90' => 'من 61 لـ 90 يوم', 'over_90' => 'أكتر من 90 يوم'];
+        $debt = fn (object $row, string $bucket) => $this->money((float) $row->{"usd_{$bucket}"}, (float) $row->{"syp_{$bucket}"});
+
+        return [
+            'as_of' => today()->toDateString(),
+            'invoices_count' => (int) $total->invoices_count,
+            'total' => $this->money((float) $total->total_usd, (float) $total->total_syp),
+            'buckets' => array_map(fn (string $bucket) => [
+                'bucket' => $bucket,
+                'label' => $labels[$bucket],
+                'invoices_count' => (int) $total->{"count_{$bucket}"},
+                'debt' => $debt($total, $bucket),
+            ], array_keys($labels)),
+            'customers' => $this->paginated($customers->through(fn (object $row) => [
+                'customer' => ['id' => (int) $row->customer_id, 'name' => $row->name, 'shop_name' => $row->shop_name, 'phone' => $row->phone],
+                'invoices_count' => (int) $row->invoices_count,
+                'total' => $this->money((float) $row->total_usd, (float) $row->total_syp),
+                'oldest_invoice_at' => Carbon::parse($row->oldest_invoice_at)->toIso8601String(),
+            ] + array_map(fn (string $bucket) => $debt($row, $bucket), array_combine(array_keys($labels), array_keys($labels))))),
+        ];
+    }
+
+    public function priceEdits(CarbonInterface $from, CarbonInterface $to): array
+    {
+        return array_map(fn (object $r) => [
+            'seller_id' => (int) $r->seller_id,
+            'seller_name' => $r->seller_name,
+            'invoices_count' => (int) $r->invoices_count,
+            'edited_lines' => (int) $r->edited_lines,
+            'increased_lines' => (int) $r->increased_lines,
+            'decreased_lines' => (int) $r->decreased_lines,
+            'increase' => $this->money((float) $r->increase_usd, (float) $r->increase_syp),
+            'decrease' => $this->money((float) $r->decrease_usd, (float) $r->decrease_syp),
+            'net' => $this->money((float) $r->increase_usd + (float) $r->decrease_usd, (float) $r->increase_syp + (float) $r->decrease_syp),
+        ], $this->reports->priceEdits($from, $to));
+    }
+
+    public function margin(CarbonInterface $from, CarbonInterface $to): array
+    {
+        return [
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'total' => $this->summarize($this->reports->salesTotals($from, $to)),
+            'by_category' => array_map(fn (array $row) => [
+                'category_id' => $row['category_id'],
+                'category_key' => $row['category_key'],
+                'category_name' => $row['category_name'],
+            ] + $this->summarize($row), $this->reports->categoryTotals($from, $to)),
+        ];
+    }
+
     private function debtRow(Invoice $i): array
     {
-        $total = (float) $i->adjusted_total_usd;
-        $paid = (float) $i->paid_usd;
-        $totalSyp = (float) $i->adjusted_total_syp;
-        $paidSyp = min($totalSyp, round($paid * $i->sypRate(), 2));
+        ['usd' => $total, 'syp' => $totalSyp] = (array) $i->total();
+        ['usd' => $paid, 'syp' => $paidSyp] = (array) $i->paid();
+        $due = $i->due();
 
         return [
             'invoice_id' => $i->id,
@@ -159,12 +247,12 @@ class ReportService
                 'phone' => $i->customer->phone,
             ] : null,
             'seller' => $i->seller ? ['id' => $i->seller->id, 'name' => $i->seller->name] : null,
-            // unpaid = دين كامل (ما دفع شي)، partial = دافع دفعة
+            // unpaid = دين، partial = مدفوعة جزئياً
             'payment_status' => $i->payment_status->value,
-            'payment_status_label' => $i->payment_status->value === 'partial' ? 'دفعة جزئية' : 'دين (ما دفع شي)',
+            'payment_status_label' => $i->payment_status->label(),
             'total' => $this->money($total, $totalSyp),
             'paid' => $this->money($paid, $paidSyp),
-            'remaining' => $this->money(max(0.0, $total - $paid), max(0.0, $totalSyp - $paidSyp)),
+            'remaining' => $this->money($due->usd, $due->syp),
             'summary' => sprintf(
                 'دفع %s من %s $ (%s من %s ل.س)',
                 $this->num($paid), $this->num($total), $this->num($paidSyp), $this->num($totalSyp)
@@ -183,7 +271,7 @@ class ReportService
     public function inventory(): array
     {
         $i = $this->reports->inventory();
-        $now = fn (float $usd) => $this->money($usd, $this->converter->usdToSyp($usd));
+        $now = fn (float $usd) => $this->money($usd, MoneyRounding::unitSyp($usd, $this->converter->rate()));
 
         return [
             'products_total' => $i['total'],
@@ -244,6 +332,6 @@ class ReportService
 
     private function money(float $usd, float $syp): array
     {
-        return ['usd' => round($usd, 2), 'syp' => round($syp, 2)];
+        return ['usd' => UsdAmount::of($usd), 'syp' => round($syp, 2)];
     }
 }

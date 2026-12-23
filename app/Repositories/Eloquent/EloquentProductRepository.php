@@ -20,7 +20,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
 
     public function paginate(array $filters, int $perPage): LengthAwarePaginator
     {
-        $query = $this->filtered($filters)->with('category.parent');
+        $query = $this->filtered($filters)->with(['category.parent', 'images']);
 
         return $query->orderBy('name')->orderBy('id')->paginate($perPage);
     }
@@ -29,6 +29,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
     {
         return $this->filtered(['search' => $term] + $filters)
             ->select(self::SUGGESTION_COLUMNS)
+            ->with('category.parent')
             ->orderBy('name')
             ->orderBy('id')
             ->limit($limit)
@@ -62,6 +63,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
             ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereIn('category_id', $ids))
             ->when($filters['manufacturer'] ?? null, fn ($q, $v) => $q->where('manufacturer', 'like', "%{$v}%"))
             ->when($filters['low_stock'] ?? false, fn ($q) => $q->whereColumn('stock_quantity', '<=', 'min_stock_alert'))
+            ->when(isset($filters['is_active']), fn ($q) => $q->where('is_active', $filters['is_active']))
             ->when($filters['active_only'] ?? false, fn ($q) => $q->where('is_active', true));
     }
 

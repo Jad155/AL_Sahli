@@ -116,8 +116,7 @@ class EnvelopeErrorTest extends ApiTestCase
     {
         $response = $this->actingAsUser($this->superAdmin())->deleteJson('/api/v1/auth/me');
 
-        $this->assertEnvelope($response, false, 405);
-        $response->assertJsonPath('data', null);
+        $this->assertEnvelope($response, false, 405, 'method_not_allowed');
     }
 
     public function test_too_many_requests(): void

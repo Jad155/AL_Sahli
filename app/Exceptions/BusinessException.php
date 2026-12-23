@@ -23,6 +23,12 @@ class BusinessException extends RuntimeException
         parent::__construct($message);
     }
 
+    /** رفض بسبب قاعدة شغل على حقل معيّن: error_code محدد + errors بنفس شكل أخطاء الحقول */
+    public static function rule(string $errorCode, string $field, string $message, int $status = 422): self
+    {
+        return new self($message, $errorCode, $status, [$field => [$message]]);
+    }
+
     /** الأخطاء بشكل { "field": ["msg"] } */
     public function errors(): ?array
     {
@@ -42,7 +48,8 @@ class BusinessException extends RuntimeException
     public function withFieldPrefix(string $prefix): static
     {
         $errors = $this->errors() === null ? null : collect($this->errors())
-            ->mapWithKeys(fn ($messages, $field) => ["{$prefix}.{$field}" => $messages])
+            // 'items' أصلاً مفتاح القائمة كلها، ما بيتكرر
+            ->mapWithKeys(fn ($messages, $field) => [$field === 'items' ? $field : "{$prefix}.{$field}" => $messages])
             ->all();
 
         return new static($this->getMessage(), $this->errorCode, $this->status, $errors);

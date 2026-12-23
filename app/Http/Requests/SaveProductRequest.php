@@ -27,22 +27,29 @@ class SaveProductRequest extends FormRequest
         $requiredOnUpdate = $product ? 'required' : 'nullable';
         $price = ['required', 'numeric', 'min:0', 'max:9999999999'];
 
-        return [
+        $rules = [
             'name' => ['required', 'string', 'max:255'],
             'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->whereNull('deleted_at')],
             'product_code' => ['nullable', 'string', 'max:50', Rule::unique('products', 'product_code')->ignore($product?->id)],
             'manufacturer' => ['nullable', 'string', 'max:255'],
             'barcode' => ['nullable', 'string', 'max:64', Rule::unique('products', 'barcode')->ignore($product?->id)],
             'description' => ['nullable', 'string', 'max:5000'],
-            'image' => ['nullable', 'image', 'max:4096'],
+            'image' => ['nullable', 'image', 'max:4096'], // الصورة الأساسية (الحقل القديم)
+            // صور إضافية، مجموع صور المنتج 6 كحد أقصى (ProductImageService => too_many_images)
+            'images' => ['nullable', 'array'],
+            'images.*' => ['image', 'max:4096'],
             'price_currency' => ['nullable', Rule::enum(Currency::class)],
-            'cost_price' => $price,
+            // بالتعديل: إذا ما انبعتت بتضل متل ما هي (الأدمن ما بيشوف التكلفة أصلاً)
+            'cost_price' => $product ? ['sometimes', ...$price] : $price,
             'first_price' => $price,
             'second_price' => $price,
             'min_stock_alert' => [$requiredOnUpdate, 'integer', 'min:0'],
             'is_active' => [$requiredOnUpdate, 'boolean'],
             'initial_stock' => ['nullable', 'integer', 'min:0'], // عند الإنشاء فقط
         ];
+
+        // PATCH: كل حقل لحالو
+        return $this->isMethod('patch') ? array_map(fn (array $rule) => ['sometimes', ...$rule], $rules) : $rules;
     }
 
     public function messages(): array
@@ -56,8 +63,28 @@ class SaveProductRequest extends FormRequest
             'first_price.required' => 'السعر الأول مطلوب.',
             'second_price.required' => 'السعر الثاني مطلوب.',
             'image.image' => 'الملف المرفوع يجب أن يكون صورة.',
+            'images.*.image' => 'الملف المرفوع يجب أن يكون صورة.',
+            'images.*.max' => 'حجم الصورة يجب ألا يتجاوز 4 ميغابايت.',
             'image.max' => 'حجم الصورة يجب ألا يتجاوز 4 ميغابايت.',
         ];
+    }
+
+    /** بالتعديل: الأعمدة يلي لازم تتغير بس. null = كلها (منتج جديد) */
+    private function sentColumns(): ?array
+    {
+        if ($this->route('product') === null) {
+            return null;
+        }
+
+        $columns = ['cost_price' => 'cost_price_usd', 'first_price' => 'first_price_usd', 'second_price' => 'second_price_usd'];
+        $sent = array_keys($this->validated());
+
+        // PUT بيعدّل كل الحقول، ما عدا التكلفة إذا ما انبعتت
+        if (! $this->isMethod('patch')) {
+            $sent = array_merge($sent, ['category_id', 'product_code', 'manufacturer', 'barcode', 'description']);
+        }
+
+        return array_values(array_unique(array_map(fn (string $field) => $columns[$field] ?? $field, $sent)));
     }
 
     public function toDto(): ProductData
@@ -67,7 +94,7 @@ class SaveProductRequest extends FormRequest
         $usd = fn (string $field) => $converter->toUsd((float) $this->validated($field), $currency);
 
         return new ProductData(
-            name: $this->validated('name'),
+            name: (string) $this->validated('name'),
             categoryId: $this->validated('category_id') !== null ? (int) $this->validated('category_id') : null,
             productCode: $this->validated('product_code'),
             manufacturer: $this->validated('manufacturer'),
@@ -80,6 +107,8 @@ class SaveProductRequest extends FormRequest
             isActive: $this->boolean('is_active', true),
             initialStock: (int) ($this->validated('initial_stock') ?? 0),
             image: $this->file('image'),
+            images: array_values($this->file('images') ?? []),
+            only: $this->sentColumns(),
         );
     }
 }

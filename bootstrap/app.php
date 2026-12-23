@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\BusinessException;
+use App\Http\Middleware\EnsureDraftUsable;
 use App\Http\Middleware\EnsureInvoiceAccess;
 use App\Http\Middleware\EnsureInvoiceEditable;
 use App\Http\Middleware\EnsureUserHasRole;
@@ -26,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
             'invoice.owner' => EnsureInvoiceAccess::class,
+            'invoice.usable' => EnsureDraftUsable::class,
             'invoice.editable' => EnsureInvoiceEditable::class,
         ]);
 

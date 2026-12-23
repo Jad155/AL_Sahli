@@ -5,6 +5,7 @@ namespace App\Repositories\Eloquent;
 use App\Contracts\Repositories\PurchaseInvoiceRepositoryInterface;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseInvoiceItem;
+use App\Support\CategoryScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Str;
 
@@ -23,6 +24,7 @@ class EloquentPurchaseInvoiceRepository implements PurchaseInvoiceRepositoryInte
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when($filters['user_id'] ?? null, fn ($q, $v) => $q->where('user_id', $v))
             ->when($filters['product_id'] ?? null, fn ($q, $v) => $q->whereHas('items', fn ($i) => $i->where('product_id', $v)))
+            ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereHas('items', fn ($i) => CategoryScope::products($i, $ids)))
             ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('purchased_at', '>=', $v))
             ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('purchased_at', '<=', $v))
             ->latest('purchased_at')

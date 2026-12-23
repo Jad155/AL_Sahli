@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CancelInvoiceRequest;
 use App\Http\Requests\FinalizeInvoiceRequest;
 use App\Http\Requests\StartInvoiceRequest;
 use App\Http\Requests\StoreInvoiceRequest;
@@ -21,15 +23,15 @@ class InvoiceController extends Controller
         private readonly InvoiceService $service,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         // customer_name = البحث باسم الزبون، search = رقم الفاتورة أو اسم الزبون
         // الوركر بترجعلو فواتيره بس
         return ApiResponse::paginated($this->service->list(
-            $request->only([
+            $request->filters(
                 'customer_id', 'customer_name', 'search', 'invoice_number', 'seller_id',
-                'status', 'payment_status', 'overdue', 'date_from', 'date_to',
-            ]),
+                'status', 'payment_status', 'overdue', 'date_from', 'date_to', 'category_id', 'category_key',
+            ),
             $this->perPage($request),
             $request->user(),
         ), InvoiceResource::class);
@@ -79,8 +81,8 @@ class InvoiceController extends Controller
         );
     }
 
-    public function cancel(Request $request, Invoice $invoice): JsonResponse
+    public function cancel(CancelInvoiceRequest $request, Invoice $invoice): JsonResponse
     {
-        return ApiResponse::success(InvoiceResource::make($this->service->cancel($invoice, $request->user()->id)), ApiResponse::MSG_DONE);
+        return ApiResponse::success(InvoiceResource::make($this->service->cancel($invoice, $request->user(), $request->validated('reason'))), ApiResponse::MSG_DONE);
     }
 }

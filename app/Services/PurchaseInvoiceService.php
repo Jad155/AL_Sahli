@@ -15,7 +15,8 @@ use App\Models\Product;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseInvoiceItem;
 use App\Support\ErrorCode;
-use App\Support\SypRounding;
+use App\Support\LinePrice;
+use App\Support\MoneyRounding;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
@@ -36,11 +37,12 @@ class PurchaseInvoiceService
         private readonly StockService $stock,
         private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
+        private readonly CategoryFilter $categories,
     ) {}
 
     public function list(array $filters, int $perPage): LengthAwarePaginator
     {
-        return $this->purchases->paginate($filters, $perPage);
+        return $this->purchases->paginate($this->categories->resolve($filters), $perPage);
     }
 
     public function show(PurchaseInvoice $purchase): PurchaseInvoice
@@ -76,13 +78,15 @@ class PurchaseInvoiceService
                 }
 
                 $unitCostUsd = $item->unitCost === null ? null : $this->converter->toUsd($item->unitCost, $data->currency, $rate);
-                $lineUsd = $unitCostUsd === null ? 0.0 : round($unitCostUsd * $item->quantity, 4);
+                $unit = $unitCostUsd === null ? null : LinePrice::typed($item->unitCost, $data->currency, $rate);
+                $lineUsd = MoneyRounding::times($unit?->usd, $item->quantity);
 
                 $this->purchases->createItem($purchase, [
                     'product_id' => $product->id,
                     'product_name' => $product->name,
                     'quantity' => $item->quantity,
                     'unit_cost_usd' => $unitCostUsd,
+                    'unit_cost_syp' => $unit?->syp ?? 0,
                     'line_total_usd' => $lineUsd,
                     'previous_cost_price_usd' => (float) $product->cost_price_usd,
                 ]);
@@ -99,14 +103,14 @@ class PurchaseInvoiceService
 
                 $this->updateProductPrices($product, $item, $unitCostUsd, $data, $rate);
 
-                $totalUsd += $lineUsd;
-                $totalSyp += $unitCostUsd === null ? 0.0 : $item->quantity * SypRounding::unitPrice($unitCostUsd, $rate);
+                $totalUsd = MoneyRounding::plus($totalUsd, $lineUsd);
+                $totalSyp = MoneyRounding::plus($totalSyp, MoneyRounding::times($unit?->syp, $item->quantity));
                 $totalQty += $item->quantity;
             }
 
             $this->purchases->update($purchase, [
-                'total_usd' => round($totalUsd, 4),
-                'total_syp' => round($totalSyp, 2), // مجموع أسعار الوحدات المقرّبة (متل فواتير البيع)
+                'total_usd' => $totalUsd,
+                'total_syp' => $totalSyp, // مجموع أسعار الوحدات المقرّبة (متل فواتير البيع)
                 'items_count' => count($data->items),
                 'total_quantity' => $totalQty,
             ]);
@@ -116,13 +120,15 @@ class PurchaseInvoiceService
     }
 
     /** إلغاء فاتورة شراء (سوبر أدمن): بيشيل الكميات يلي انضافت من المخزون */
-    public function cancel(PurchaseInvoice $purchase, int $actorId): PurchaseInvoice
+    public function cancel(PurchaseInvoice $purchase, int $actorId, ?string $reason = null): PurchaseInvoice
     {
-        return $this->db->transaction(function () use ($purchase, $actorId) {
+        return $this->db->transaction(function () use ($purchase, $actorId, $reason) {
             $purchase = $this->purchases->lockForUpdate($purchase->id);
 
             if ($purchase->status === PurchaseInvoiceStatus::Cancelled) {
-                throw ValidationException::withMessages(['purchase' => 'فاتورة الشراء ملغاة من قبل.']);
+                throw BusinessException::rule(
+                    ErrorCode::PURCHASE_ALREADY_CANCELLED, 'purchase', 'فاتورة الشراء ملغاة من قبل.'
+                );
             }
 
             $purchase->load('items');
@@ -153,6 +159,7 @@ class PurchaseInvoiceService
                 'status' => PurchaseInvoiceStatus::Cancelled,
                 'cancelled_by' => $actorId,
                 'cancelled_at' => now(),
+                'cancel_reason' => $reason,
             ]);
 
             return $this->purchases->loadDetails($purchase);

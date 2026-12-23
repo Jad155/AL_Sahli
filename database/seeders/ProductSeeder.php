@@ -89,6 +89,10 @@ class ProductSeeder extends Seeder
             $product->deleted_at = null;
             $product->save();
 
+            if ($product->image_path !== null && $product->images()->doesntExist()) {
+                $product->images()->create(['path' => $product->image_path]);
+            }
+
             if ($isNew) {
                 $stock->apply(new StockChangeData(
                     productId: $product->id,

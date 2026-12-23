@@ -12,10 +12,10 @@ use App\Http\Resources\ReturnScanOutcomeResource;
 use App\Models\Invoice;
 use App\Models\InvoiceReturn;
 use App\Services\ReturnService;
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class ReturnController extends Controller
 {
@@ -23,10 +23,10 @@ class ReturnController extends Controller
         private readonly ReturnService $service,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         return ApiResponse::paginated($this->service->list(
-            $request->only(['invoice_id', 'customer_id', 'date_from', 'date_to']),
+            $request->filters('invoice_id', 'customer_id', 'processed_by', 'date_from', 'date_to', 'category_id', 'category_key'),
             $this->perPage($request),
         ), InvoiceReturnResource::class);
     }

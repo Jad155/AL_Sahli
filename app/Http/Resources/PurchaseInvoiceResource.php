@@ -3,13 +3,14 @@
 namespace App\Http\Resources;
 
 use App\Models\PurchaseInvoiceItem;
-use App\Support\SypRounding;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
  * فاتورة الشراء: كل سطر إلو سعر الوحدة (unit_cost) ومجموع السطر (line_total)، والفاتورة إلها المجموع (total).
- * بيشوفها الأدمن والسوبر أدمن (يلي بيدخّلوا فواتير الشراء).
+ * الأدمن بيدخّل فاتورة الشراء، بس مبالغها (unit_cost, line_total, total) بترجع للسوبر أدمن بس. لغيرو المفاتيح مو موجودة أبداً.
  * الليرة متل فواتير البيع: سعر الوحدة مقرّب لأقرب 10، ومجموع البند = سعر الوحدة المقرّب × الكمية.
  *
  * @mixin \App\Models\PurchaseInvoice
@@ -19,11 +20,7 @@ class PurchaseInvoiceResource extends JsonResource
     public function toArray(Request $request): array
     {
         $rate = (float) $this->exchange_rate;
-        $unit = fn ($usd) => $usd === null ? null : ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
-        $line = fn (int $qty, $usd) => $usd === null ? null : [
-            'usd' => round($qty * (float) $usd, 4),
-            'syp' => round($qty * SypRounding::unitPrice($usd, $rate), 2),
-        ];
+        $showCost = (bool) $request->user()?->role->canViewCostPrice();
 
         return [
             'id' => $this->id,
@@ -37,11 +34,12 @@ class PurchaseInvoiceResource extends JsonResource
             'exchange_rate' => $rate,
             'items_count' => $this->items_count,
             'total_quantity' => $this->total_quantity,
-            'total' => ['usd' => round((float) $this->total_usd, 4), 'syp' => (float) $this->total_syp],
+            'total' => $this->when($showCost, fn () => ['usd' => UsdAmount::of($this->total_usd), 'syp' => (float) $this->total_syp]),
             'notes' => $this->notes,
             'user' => $this->whenLoaded('user', fn () => $this->user ? ['id' => $this->user->id, 'name' => $this->user->name] : null),
             'cancelled_by' => $this->whenLoaded('canceller', fn () => $this->canceller ? ['id' => $this->canceller->id, 'name' => $this->canceller->name] : null),
             'cancelled_at' => $this->cancelled_at?->toIso8601String(),
+            'cancel_reason' => $this->cancel_reason,
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn (PurchaseInvoiceItem $item) => [
                 'id' => $item->id,
                 'product_id' => $item->product_id,
@@ -50,8 +48,14 @@ class PurchaseInvoiceResource extends JsonResource
                 'barcode' => $item->relationLoaded('product') ? $item->product?->barcode : null,
                 'quantity' => $item->quantity,
                 'stock_quantity_now' => $item->relationLoaded('product') ? $item->product?->stock_quantity : null,
-                'unit_cost' => $unit($item->unit_cost_usd),
-                'line_total' => $line($item->quantity, $item->unit_cost_usd),
+                'unit_cost' => $this->when($showCost, fn () => $item->unit_cost_usd === null ? null : [
+                    'usd' => UsdAmount::of($item->unit_cost_usd),
+                    'syp' => (float) $item->unit_cost_syp,
+                ]),
+                'line_total' => $this->when($showCost, fn () => $item->unit_cost_usd === null ? null : [
+                    'usd' => UsdAmount::of($item->line_total_usd),
+                    'syp' => MoneyRounding::times($item->unit_cost_syp, $item->quantity),
+                ]),
             ])->all()),
             'created_at' => $this->created_at->toIso8601String(),
         ];

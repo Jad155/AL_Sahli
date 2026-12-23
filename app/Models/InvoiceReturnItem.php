@@ -10,6 +10,7 @@ class InvoiceReturnItem extends Model
     protected $fillable = [
         'invoice_return_id', 'invoice_item_id', 'product_id', 'product_name', 'quantity', 'restocked',
         'real_unit_price_usd', 'adjusted_unit_price_usd', 'cost_price_usd',
+        'real_unit_price_syp', 'adjusted_unit_price_syp',
     ];
 
     protected function casts(): array
@@ -19,6 +20,8 @@ class InvoiceReturnItem extends Model
             'restocked' => 'boolean',
             'real_unit_price_usd' => 'decimal:4',
             'adjusted_unit_price_usd' => 'decimal:4',
+            'real_unit_price_syp' => 'decimal:2',
+            'adjusted_unit_price_syp' => 'decimal:2',
             'cost_price_usd' => 'decimal:4',
         ];
     }

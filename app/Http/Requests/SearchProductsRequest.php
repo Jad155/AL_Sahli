@@ -20,6 +20,7 @@ class SearchProductsRequest extends FormRequest
             'q' => ['required', 'string', 'max:100'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:'.(int) config('products.search.max_suggestions', 30)],
             'category_id' => ['nullable', 'integer'],
+            'category_key' => ['nullable', 'string', 'max:50'],
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
         ];
     }

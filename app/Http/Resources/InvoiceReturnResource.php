@@ -2,7 +2,8 @@
 
 namespace App\Http\Resources;
 
-use App\Support\SypRounding;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -11,10 +12,8 @@ class InvoiceReturnResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $rate = (float) $this->exchange_rate;
-        $money = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => round((float) $usd * $rate, 2)];
-        // سعر الوحدة بالليرة مقرّب متل الفاتورة
-        $unit = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
+        // الليرة محفوظة: سعر الوحدة المقرّب × الكمية (متل الفاتورة)
+        $money = fn ($usd, $syp) => ['usd' => UsdAmount::of($usd), 'syp' => (float) $syp];
 
         return [
             'id' => $this->id,
@@ -29,14 +28,18 @@ class InvoiceReturnResource extends JsonResource
             'processed_by' => $this->whenLoaded('processor', fn () => $this->processor
                 ? ['id' => $this->processor->id, 'name' => $this->processor->name]
                 : null),
-            'total' => $money($this->total_usd),
+            'total' => $money($this->total_usd, $this->total_syp),
             'settlement' => [
-                'debt_reduced' => $money($this->credit_applied_usd),
-                'store_credit' => $money($this->store_credit_usd),
+                'debt_reduced' => $money($this->credit_applied_usd, $this->credit_applied_syp),
+                'store_credit' => $money($this->store_credit_usd, $this->store_credit_syp),
                 'refund' => [
-                    'usd' => round((float) $this->refund_usd, 4),
+                    'usd' => UsdAmount::of($this->refund_usd),
                     'currency' => $this->refund_currency,
-                    'amount' => $this->refund_amount !== null ? (float) $this->refund_amount : null,
+                    'amount' => match (true) {
+                        $this->refund_amount === null => null,
+                        $this->refund_currency === 'usd' => UsdAmount::of($this->refund_amount),
+                        default => (float) $this->refund_amount,
+                    },
                     'method' => $this->refund_method,
                 ],
             ],
@@ -53,11 +56,11 @@ class InvoiceReturnResource extends JsonResource
                     'product_name' => $i->product_name,
                     'quantity' => $i->quantity,
                     'restocked' => $i->restocked,
-                    'unit_price' => $unit($i->adjusted_unit_price_usd),
-                    'line_total' => [
-                        'usd' => round($i->quantity * (float) $i->adjusted_unit_price_usd, 4),
-                        'syp' => round($i->quantity * SypRounding::unitPrice($i->adjusted_unit_price_usd, $rate), 2),
-                    ],
+                    'unit_price' => $money($i->adjusted_unit_price_usd, $i->adjusted_unit_price_syp),
+                    'line_total' => $money(
+                        MoneyRounding::times($i->adjusted_unit_price_usd, $i->quantity),
+                        MoneyRounding::times($i->adjusted_unit_price_syp, $i->quantity),
+                    ),
                 ]
             )->all()),
         ];

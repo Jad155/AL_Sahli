@@ -11,6 +11,7 @@ class InvoiceReturn extends Model
     protected $fillable = [
         'return_number', 'invoice_id', 'customer_id', 'processed_by', 'exchange_rate',
         'total_usd', 'credit_applied_usd', 'store_credit_usd', 'refund_usd',
+        'total_syp', 'credit_applied_syp', 'store_credit_syp', 'refund_syp',
         'refund_currency', 'refund_amount', 'refund_method',
         'credit_payment_id', 'store_credit_payment_id',
         'reason', 'window_overridden', 'deferred', 'reissued_invoice_id', 'returned_at',
@@ -25,6 +26,10 @@ class InvoiceReturn extends Model
             'store_credit_usd' => 'decimal:4',
             'refund_usd' => 'decimal:4',
             'refund_amount' => 'decimal:4',
+            'total_syp' => 'decimal:2',
+            'credit_applied_syp' => 'decimal:2',
+            'store_credit_syp' => 'decimal:2',
+            'refund_syp' => 'decimal:2',
             'window_overridden' => 'boolean',
             'deferred' => 'boolean',
             'returned_at' => 'datetime',

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -17,6 +18,7 @@ class ConfirmScanRequest extends FormRequest
         return [
             'product_id' => ['required', 'integer', Rule::exists('products', 'id')->whereNull('deleted_at')],
             'quantity' => ['nullable', 'integer', 'min:1'],
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
         ];
     }
 }

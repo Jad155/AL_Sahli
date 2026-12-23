@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Payment extends Model
 {
     protected $fillable = [
-        'customer_id', 'received_by', 'currency', 'amount', 'exchange_rate', 'amount_usd',
+        'customer_id', 'received_by', 'currency', 'amount', 'exchange_rate', 'amount_usd', 'amount_syp',
         'method', 'note', 'paid_at', 'voided_at', 'voided_by', 'void_reason',
     ];
 
@@ -23,6 +23,7 @@ class Payment extends Model
             'amount' => 'decimal:4',
             'exchange_rate' => 'decimal:6',
             'amount_usd' => 'decimal:4',
+            'amount_syp' => 'decimal:2',
             'paid_at' => 'datetime',
             'voided_at' => 'datetime',
         ];

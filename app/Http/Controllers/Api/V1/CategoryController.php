@@ -46,12 +46,12 @@ class CategoryController extends Controller
 
     public function store(SaveCategoryRequest $request): JsonResponse
     {
-        return ApiResponse::success(CategoryResource::make($this->service->create($request->toDto())), ApiResponse::MSG_CREATED, 201);
+        return ApiResponse::success(CategoryResource::make($this->service->create($request->toDto(), $request->user())), ApiResponse::MSG_CREATED, 201);
     }
 
     public function update(SaveCategoryRequest $request, Category $category): JsonResponse
     {
-        return ApiResponse::success(CategoryResource::make($this->service->update($category, $request->toDto())), ApiResponse::MSG_UPDATED);
+        return ApiResponse::success(CategoryResource::make($this->service->update($category, $request->toDto(), $request->user())), ApiResponse::MSG_UPDATED);
     }
 
     public function destroy(Category $category): JsonResponse

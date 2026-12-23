@@ -30,5 +30,16 @@ interface ReportRepositoryInterface
 
     public function debtors(array $filters, int $perPage): LengthAwarePaginator;
 
+    /** منتجات فعّالة إلها مخزون وما انباعت من $before */
+    public function stagnantProducts(CarbonInterface $before, array $filters, int $perPage): LengthAwarePaginator;
+
+    /** مجاميع الديون لكل فترة عمر + نفس الشي لكل زبون: ['total' => row, 'customers' => page] */
+    public function debtAging(array $filters, int $perPage): array;
+
+    public function priceEdits(CarbonInterface $from, CarbonInterface $to): array;
+
+    /** مجاميع البيع لكل فئة رئيسية (category_id = null للمنتجات بدون فئة) */
+    public function categoryTotals(CarbonInterface $from, CarbonInterface $to): array;
+
     public function lowStockProducts(int $limit): array;
 }

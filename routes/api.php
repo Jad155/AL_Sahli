@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\InvoiceReissueController;
 use App\Http\Controllers\Api\V1\InvoiceScanController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\ProductController;
+use App\Http\Controllers\Api\V1\ProductImageController;
 use App\Http\Controllers\Api\V1\PurchaseInvoiceController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\ReturnController;
@@ -58,10 +59,12 @@ Route::prefix('v1')->group(function () {
         Route::middleware('invoice.owner')->group(function () {
             Route::get('invoices/{invoice}', [InvoiceController::class, 'show']);
             // تعديل الفاتورة بعد إنهائها للسوبر أدمن بس (invoice.editable)، المسودة بيعدّلها يلي عم يبيع
-            Route::patch('invoices/{invoice}', [InvoiceController::class, 'update'])->middleware('invoice.editable');
+            Route::patch('invoices/{invoice}', [InvoiceController::class, 'update'])->middleware(['invoice.usable', 'invoice.editable']);
+            // المسودة: صاحبها. النهائية: السوبر أدمن بس ومع سبب (InvoiceService::cancel)
+            Route::post('invoices/{invoice}/cancel', [InvoiceController::class, 'cancel'])->middleware('invoice.usable');
 
             // روابط سلة البيع: إذا رقم الفاتورة مو موجود => error_code = draft_not_found
-            Route::name('invoices.draft.')->group(function () {
+            Route::name('invoices.draft.')->middleware('invoice.usable')->group(function () {
                 Route::post('invoices/{invoice}/finalize', [InvoiceController::class, 'finalize'])->name('finalize');
 
                 Route::middleware('invoice.editable')->group(function () {
@@ -75,6 +78,12 @@ Route::prefix('v1')->group(function () {
                         ->middleware('throttle:30,1')->name('scan');
                     Route::post('invoices/{invoice}/scan/{scan}/confirm', [InvoiceScanController::class, 'confirm'])->name('scan.confirm');
                 });
+            });
+
+            // سطور المسودة: تغيير الكمية أو السعر (أول/ثاني) وحذف السطر
+            Route::name('invoices.draft.lines.')->middleware('invoice.usable:draft')->group(function () {
+                Route::patch('invoices/draft/{invoice}/items/{item}', [InvoiceItemController::class, 'update'])->name('update');
+                Route::delete('invoices/draft/{invoice}/items/{item}', [InvoiceItemController::class, 'destroy'])->name('destroy');
             });
         });
     });
@@ -91,6 +100,11 @@ Route::prefix('v1')->group(function () {
 
         Route::post('products', [ProductController::class, 'store']);
         Route::put('products/{product}', [ProductController::class, 'update']);
+        // PATCH: بس الحقول يلي بدك تغيّرها (مثلاً is_active لحالو)
+        Route::patch('products/{product}', [ProductController::class, 'update']);
+        // صور المنتج: ترتيب / تغيير الأساسية / حذف (الإضافة بـ images[] مع الإنشاء أو التعديل)
+        Route::patch('products/{product}/images', [ProductImageController::class, 'update']);
+        Route::delete('products/{product}/images/{image}', [ProductImageController::class, 'destroy'])->scopeBindings();
         Route::delete('products/{product}', [ProductController::class, 'destroy']);
 
         Route::post('products/{product}/stock', [StockController::class, 'store']);
@@ -115,8 +129,7 @@ Route::prefix('v1')->group(function () {
         Route::get('payments/summary', [PaymentController::class, 'summary']);
 
         // الفواتير
-        Route::put('invoices/{invoice}/prices', [InvoiceController::class, 'updatePrices'])->middleware('invoice.editable');
-        Route::post('invoices/{invoice}/cancel', [InvoiceController::class, 'cancel']);
+        Route::put('invoices/{invoice}/prices', [InvoiceController::class, 'updatePrices'])->middleware(['invoice.usable', 'invoice.editable']);
         Route::post('invoices/{invoice}/payments', [PaymentController::class, 'storeForInvoice']);
         // تغيير حالة الدفع: paid (بيسجّل دفعة بكل الباقي) أو unpaid (بيبطل دفعات هالفاتورة وبترجع دين)
         Route::patch('invoices/{invoice}/payment-status', [PaymentController::class, 'changeInvoiceStatus']);
@@ -139,7 +152,9 @@ Route::prefix('v1')->group(function () {
 
     // السوبر أدمن فقط
     Route::middleware(['auth:sanctum', 'role:super_admin'])->group(function () {
+        // PUT = كل الحقول، PATCH = بس يلي بدك تغيّرو (مثلاً is_active)
         Route::apiResource('users', UserController::class)->except('destroy');
+        Route::put('users/{user}/password', [UserController::class, 'resetPassword']);
 
         Route::post('payments/{payment}/void', [PaymentController::class, 'void']);
 
@@ -154,6 +169,10 @@ Route::prefix('v1')->group(function () {
             Route::get('customers', 'customers');
             Route::get('adjustments', 'adjustments');
             Route::get('inventory', 'inventory');
+            Route::get('stagnant-products', 'stagnantProducts');
+            Route::get('debt-aging', 'debtAging');
+            Route::get('price-edits', 'priceEdits');
+            Route::get('margin', 'margin');
             // الديون: مين مدين ومين دافع دفعة، "دفع 100 من 200"
             Route::get('debts', 'debts');
             Route::get('debtors', 'debtors');

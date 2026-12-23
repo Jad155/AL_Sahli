@@ -6,7 +6,8 @@ use App\DTOs\ProductMatch;
 use App\Enums\PriceTier;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
-use App\Support\SypRounding;
+use App\Support\MoneyRounding;
+use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -18,7 +19,7 @@ class ProductMatchResource extends JsonResource
         $match = $this->resource;
 
         $rate = app(CurrencyConverter::class)->rate();
-        $price = fn ($usd) => ['usd' => round((float) $usd, 4), 'syp' => SypRounding::unitPrice($usd, $rate)];
+        $price = fn ($usd) => ['usd' => UsdAmount::of($usd), 'syp' => MoneyRounding::unitSyp($usd, $rate)];
         $prices = fn ($product) => array_filter(
             collect(PriceTier::cases())->mapWithKeys(fn (PriceTier $t) => [$t->value => $price($product->priceFor($t))])->all()
             + ['cost' => $request->user()?->role->canViewCostPrice() ? $price($product->cost_price_usd) : null]
@@ -40,6 +41,7 @@ class ProductMatchResource extends JsonResource
                 'product_code' => $m['product']->product_code,
                 'manufacturer' => $m['product']->manufacturer,
                 'barcode' => $m['product']->barcode,
+                'category_key' => $m['product']->mainCategoryKey(),
                 'confidence' => round($m['confidence'], 3),
                 'stock_quantity' => $m['product']->stock_quantity,
                 'prices' => $prices($m['product']),

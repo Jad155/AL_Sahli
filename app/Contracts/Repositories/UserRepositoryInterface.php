@@ -21,4 +21,7 @@ interface UserRepositoryInterface
     public function revokeCurrentToken(User $user): void;
 
     public function revokeAllTokens(User $user): void;
+
+    /** يوقف كل التوكنات بدون حذفها (حتى نعرف نقول للحساب الموقوف account_disabled مو "انتهت الجلسة") */
+    public function expireAllTokens(User $user): void;
 }

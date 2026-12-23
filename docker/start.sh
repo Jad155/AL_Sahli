@@ -23,4 +23,9 @@ php artisan view:cache || true
 php artisan event:cache || true
 
 chown -R www-data:www-data storage bootstrap/cache
+
+# Scheduler: expired drafts (every minute) and the daily database backup.
+# Runs as www-data so the log files stay writable for Apache, and restarts if it ever stops.
+(while true; do su -s /bin/sh www-data -c "/usr/local/bin/php artisan schedule:work" || true; sleep 5; done) &
+
 exec apache2-foreground

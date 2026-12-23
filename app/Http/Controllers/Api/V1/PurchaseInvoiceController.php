@@ -3,13 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CancelInvoiceRequest;
 use App\Http\Requests\StorePurchaseInvoiceRequest;
 use App\Http\Resources\PurchaseInvoiceResource;
 use App\Models\PurchaseInvoice;
 use App\Services\PurchaseInvoiceService;
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 /** فواتير الشراء (إدخال بضاعة للمستودع): السوبر أدمن والأدمن. الإلغاء للسوبر أدمن بس. */
 class PurchaseInvoiceController extends Controller
@@ -18,10 +19,10 @@ class PurchaseInvoiceController extends Controller
         private readonly PurchaseInvoiceService $service,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         return ApiResponse::paginated($this->service->list(
-            $request->only(['search', 'supplier', 'status', 'product_id', 'user_id', 'date_from', 'date_to']),
+            $request->filters('search', 'supplier', 'status', 'product_id', 'user_id', 'date_from', 'date_to', 'category_id', 'category_key'),
             $this->perPage($request),
         ), PurchaseInvoiceResource::class);
     }
@@ -40,10 +41,10 @@ class PurchaseInvoiceController extends Controller
         );
     }
 
-    public function cancel(Request $request, PurchaseInvoice $purchase): JsonResponse
+    public function cancel(CancelInvoiceRequest $request, PurchaseInvoice $purchase): JsonResponse
     {
         return ApiResponse::success(
-            PurchaseInvoiceResource::make($this->service->cancel($purchase, $request->user()->id)),
+            PurchaseInvoiceResource::make($this->service->cancel($purchase, $request->user()->id, $request->validated('reason'))),
             'تم إلغاء فاتورة الشراء ونقص المخزون.',
         );
     }

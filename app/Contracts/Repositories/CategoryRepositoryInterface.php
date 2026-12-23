@@ -13,6 +13,9 @@ interface CategoryRepositoryInterface
     /** قائمة مسطحة مع فلترة */
     public function list(array $filters): Collection;
 
+    /** رقم الفئة من مفتاحها الثابت (human, labs, ...) */
+    public function idByKey(string $key): ?int;
+
     /** رقم الفئة + أرقام كل تصنيفاتها الفرعية */
     public function idsWithChildren(int $categoryId): array;
 

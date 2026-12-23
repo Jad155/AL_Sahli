@@ -20,6 +20,7 @@ class StockService
         private readonly ProductRepositoryInterface $products,
         private readonly StockMovementRepositoryInterface $movements,
         private readonly ConnectionInterface $db,
+        private readonly CategoryFilter $categories,
     ) {}
 
     public function apply(StockChangeData $data): StockMovement
@@ -51,8 +52,8 @@ class StockService
         });
     }
 
-    public function history(?int $productId, int $perPage): LengthAwarePaginator
+    public function history(array $filters, int $perPage): LengthAwarePaginator
     {
-        return $this->movements->paginate($productId, $perPage);
+        return $this->movements->paginate($this->categories->resolve($filters), $perPage);
     }
 }

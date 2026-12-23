@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\DTOs\AddInvoiceItemData;
 use App\Enums\Currency;
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -25,6 +26,8 @@ class AddInvoiceItemRequest extends FormRequest
             'quantity' => ['nullable', 'integer', 'min:1'],
             'adjusted_unit_price' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', Rule::enum(Currency::class)],
+            'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
+            'reason' => ['nullable', 'string', 'max:255'], // سبب تعديل فاتورة نهائية (بينحفظ بسجلها)
         ];
     }
 
@@ -46,6 +49,8 @@ class AddInvoiceItemRequest extends FormRequest
             adjustedUnitPrice: $this->validated('adjusted_unit_price') !== null ? (float) $this->validated('adjusted_unit_price') : null,
             currency: Currency::from($this->validated('currency') ?? 'usd'),
             actorId: $this->user()->id,
+            priceTier: PriceTier::tryFrom((string) $this->validated('price_tier')),
+            reason: $this->validated('reason'),
         );
     }
 }

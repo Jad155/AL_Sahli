@@ -2,6 +2,9 @@
 
 namespace App\Http\Middleware;
 
+use App\Exceptions\BusinessException;
+use App\Support\ApiResponse;
+use App\Support\ErrorCode;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -18,8 +21,7 @@ class EnsureUserHasRole
         abort_if($user === null, 401, 'غير مصرّح، سجّل الدخول أولاً.');
 
         if (! $user->is_active) {
-            $user->tokens()->delete();
-            abort(403, 'هذا الحساب موقوف، راجع المدير.');
+            throw new BusinessException(ApiResponse::MSG_ACCOUNT_DISABLED, ErrorCode::ACCOUNT_DISABLED, 403);
         }
 
         abort_unless(

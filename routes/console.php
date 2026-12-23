@@ -1,8 +1,12 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');
+// بتشتغل بـ php artisan schedule:work (docker/start.sh بيشغّلها مع السيرفر)
+Schedule::command('invoices:expire-drafts')->everyMinute()->withoutOverlapping(10);
+
+// نسخة احتياطية يومية عن قاعدة البيانات لمخزن برّا السيرفر
+Schedule::command('backup:database')
+    ->dailyAt(config('backup.time'))
+    ->timezone('Asia/Damascus')
+    ->withoutOverlapping(60);

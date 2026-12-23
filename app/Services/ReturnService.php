@@ -21,6 +21,8 @@ use App\Enums\StockSource;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\InvoiceReturn;
+use App\Support\Amount;
+use App\Support\MoneyRounding;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Http\UploadedFile;
@@ -37,11 +39,12 @@ class ReturnService
         private readonly ProductRepositoryInterface $products,
         private readonly ProductLookupService $lookup,
         private readonly ConnectionInterface $db,
+        private readonly CategoryFilter $categories,
     ) {}
 
     public function list(array $filters, int $perPage): LengthAwarePaginator
     {
-        return $this->returns->paginate($filters, $perPage);
+        return $this->returns->paginate($this->categories->resolve($filters), $perPage);
     }
 
     public function show(InvoiceReturn $return): InvoiceReturn
@@ -67,7 +70,7 @@ class ReturnService
             $items = $invoice->items()->get()->keyBy('id');
             $requested = [];   // مجموع الكميات المطلوبة لكل بند (لو تكرر نفس الصنف بطرق مختلفة)
             $lines = [];
-            $total = 0.0;
+            $total = Amount::zero();
 
             foreach ($data->items as $line) {
                 $item = $this->resolveItem($items, $line);
@@ -76,63 +79,67 @@ class ReturnService
                 $available = $item->quantity - $item->returned_quantity;
 
                 if ($requested[$item->id] > $available) {
-                    throw ValidationException::withMessages([
-                        'items' => $available > 0
-                            ? "«{$item->product_name}»: الكمية المطلوبة {$requested[$item->id]} أكبر من الكمية المتاحة للإرجاع ({$available})."
-                            : "«{$item->product_name}»: تم إرجاع كامل الكمية المباعة مسبقاً.",
-                    ]);
+                    throw BusinessException::rule(
+                        ErrorCode::RETURN_QUANTITY_EXCEEDED,
+                        'items',
+                        $available > 0
+                        ? "«{$item->product_name}»: الكمية المطلوبة {$requested[$item->id]} أكبر من الكمية المتاحة للإرجاع ({$available})."
+                        : "«{$item->product_name}»: تم إرجاع كامل الكمية المباعة مسبقاً."
+                    );
                 }
 
                 $lines[] = ['item' => $item, 'line' => $line];
-                $total += $line->quantity * (float) $item->adjusted_unit_price_usd;
+                $total = $total->plus($item->adjustedTotal($line->quantity));
             }
 
-            $total = round($total, 4);
             $rate = (float) $invoice->exchange_rate;
 
             // 2) التسوية: الدين أولاً، ثم الباقي للزبون (دفع أو رصيد)
-            $due = $invoice->payment_status === PaymentStatus::Paid
-                ? 0.0
-                : max(0.0, round((float) $invoice->adjusted_total_usd - (float) $invoice->paid_usd, 4));
+            $due = $invoice->due();
 
             // مؤجل: العنصر بيرجع عالمخزون هلق والحساب بيصير لما تطلع الفاتورة الجديدة
             $deferred = $data->settlement === ReturnSettlement::Deferred;
 
             if (! $deferred && $invoice->returns()->where('deferred', true)->exists()) {
-                throw ValidationException::withMessages([
-                    'settlement' => 'في عناصر مرتجعة مؤجلة على هي الفاتورة: كمّل بـ settlement=deferred وبعدين طلّع الفاتورة الجديدة.',
-                ]);
+                throw BusinessException::rule(
+                    ErrorCode::DEFERRED_RETURN_PENDING, 'settlement', 'في عناصر مرتجعة مؤجلة على هي الفاتورة: كمّل بـ settlement=deferred وبعدين طلّع الفاتورة الجديدة.'
+                );
             }
 
-            $creditApplied = $deferred ? 0.0 : round(min($total, $due), 4);
-            $remainder = round($total - $creditApplied, 4);
+            $creditApplied = match (true) {
+                $deferred, $due->isSettled() => Amount::zero(),
+                // المرتجع غطّى كل الدين
+                $total->usd >= $due->usd || $total->syp >= $due->syp => $due,
+                default => $total,
+            };
+            $remainder = $total->minus($creditApplied);
 
-            if ($remainder <= PaymentStatus::TOLERANCE || $deferred) {
-                $remainder = 0.0;
+            if ($remainder->usd <= PaymentStatus::TOLERANCE || $deferred) {
+                $remainder = Amount::zero();
             }
 
-            $storeCredit = 0.0;
-            $refundUsd = 0.0;
+            $storeCredit = Amount::zero();
+            $refund = Amount::zero();
             $refundCurrency = null;
             $refundMethod = null;
             $refundAmount = null;
 
-            if ($remainder > 0) {
+            if (! $remainder->isSettled()) {
                 if ($data->settlement === ReturnSettlement::StoreCredit) {
                     if ($invoice->customer_id === null) {
-                        throw ValidationException::withMessages([
-                            'settlement' => 'الرصيد يتطلب فاتورة مرتبطة بزبون. استخدم refund.',
-                        ]);
+                        throw BusinessException::rule(
+                            ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد يتطلب فاتورة مرتبطة بزبون. استخدم refund.'
+                        );
                     }
 
                     $storeCredit = $remainder;
                 } else {
-                    $refundUsd = $remainder;
+                    $refund = $remainder;
                     $refundCurrency = $data->refundCurrency->value;
                     $refundMethod = $data->refundMethod->value;
                     $refundAmount = $data->refundCurrency === Currency::Syp
-                        ? round($remainder * $rate, 2)
-                        : round($remainder, 4);
+                        ? MoneyRounding::syp($remainder->syp)
+                        : $remainder->usd;
                 }
             }
 
@@ -142,10 +149,14 @@ class ReturnService
                 'customer_id' => $invoice->customer_id,
                 'processed_by' => $data->processedBy,
                 'exchange_rate' => $rate,
-                'total_usd' => $total,
-                'credit_applied_usd' => $creditApplied,
-                'store_credit_usd' => $storeCredit,
-                'refund_usd' => $refundUsd,
+                'total_usd' => $total->usd,
+                'total_syp' => $total->syp,
+                'credit_applied_usd' => $creditApplied->usd,
+                'credit_applied_syp' => $creditApplied->syp,
+                'store_credit_usd' => $storeCredit->usd,
+                'store_credit_syp' => $storeCredit->syp,
+                'refund_usd' => $refund->usd,
+                'refund_syp' => $refund->syp,
                 'refund_currency' => $refundCurrency,
                 'refund_amount' => $refundAmount,
                 'refund_method' => $refundMethod,
@@ -165,6 +176,8 @@ class ReturnService
                     'restocked' => $line->restock,
                     'real_unit_price_usd' => $item->real_unit_price_usd,
                     'adjusted_unit_price_usd' => $item->adjusted_unit_price_usd,
+                    'real_unit_price_syp' => $item->real_unit_price_syp,
+                    'adjusted_unit_price_syp' => $item->adjusted_unit_price_syp,
                     'cost_price_usd' => $item->cost_price_usd,
                 ]);
 
@@ -189,13 +202,13 @@ class ReturnService
             $creditPaymentId = null;
             $storeCreditPaymentId = null;
 
-            if ($creditApplied > 0) {
+            if ($creditApplied->usd > 0) {
                 $creditPaymentId = $this->payments->applyReturnCredit(
                     $invoice, $creditApplied, $data->processedBy, "مرتجع {$return->return_number}"
                 )->id;
             }
 
-            if ($storeCredit > 0) {
+            if ($storeCredit->usd > 0) {
                 $storeCreditPaymentId = $this->payments->grantStoreCredit(
                     (int) $invoice->customer_id, $storeCredit, $rate, $data->processedBy,
                     "رصيد من مرتجع {$return->return_number}"
@@ -203,7 +216,8 @@ class ReturnService
             }
 
             $this->invoices->update($invoice, [
-                'returned_usd' => round((float) $invoice->returned_usd + $total, 4),
+                'returned_usd' => MoneyRounding::plus($invoice->returned_usd, $total->usd),
+                'returned_syp' => MoneyRounding::plus($invoice->returned_syp, $total->syp),
             ]);
 
             $this->returns->update($return, [
@@ -281,9 +295,9 @@ class ReturnService
     private function resolveItem(Collection $items, ReturnItemData $line): InvoiceItem
     {
         if ($line->invoiceItemId !== null) {
-            return $items->get($line->invoiceItemId) ?? throw ValidationException::withMessages([
-                'items' => "البند رقم {$line->invoiceItemId} لا يتبع هذه الفاتورة.",
-            ]);
+            return $items->get($line->invoiceItemId) ?? throw BusinessException::rule(
+                ErrorCode::ITEM_NOT_IN_INVOICE, 'items', "البند رقم {$line->invoiceItemId} لا يتبع هذه الفاتورة."
+            );
         }
 
         $productId = $line->productId;
@@ -304,23 +318,23 @@ class ReturnService
         }
 
         return $items->first(fn (InvoiceItem $i) => (int) $i->product_id === $productId)
-            ?? throw ValidationException::withMessages([
-                'items' => "المنتج {$label} غير موجود في هذه الفاتورة.",
-            ]);
+            ?? throw BusinessException::rule(
+                ErrorCode::ITEM_NOT_IN_INVOICE, 'items', "المنتج {$label} غير موجود في هذه الفاتورة."
+            );
     }
 
     private function assertFinal(Invoice $invoice): void
     {
         if ($invoice->status === InvoiceStatus::Replaced) {
-            throw ValidationException::withMessages([
-                'invoice' => 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، رجّع من الفاتورة الجديدة.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::INVOICE_REPLACED, 'invoice', 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، رجّع من الفاتورة الجديدة.'
+            );
         }
 
         if ($invoice->status !== InvoiceStatus::Final) {
-            throw ValidationException::withMessages([
-                'invoice' => 'يمكن إرجاع أصناف من الفواتير النهائية فقط.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::INVOICE_NOT_FINAL, 'invoice', 'يمكن إرجاع أصناف من الفواتير النهائية فقط.'
+            );
         }
     }
 

@@ -11,7 +11,6 @@ final readonly class PaymentPlanData
 {
     public function __construct(
         public PaymentMode $mode,
-        public ?float $amount,
         public Currency $currency,
         public PaymentMethod $method,
         public ?string $dueDate,

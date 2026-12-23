@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Exceptions\BusinessException;
 use App\Support\ErrorCode;
-use App\Contracts\Repositories\CustomerRepositoryInterface;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\DTOs\AddInvoiceItemData;
@@ -16,7 +15,7 @@ use App\DTOs\PaymentPlanData;
 use App\DTOs\StartInvoiceData;
 use App\DTOs\StockChangeData;
 use App\DTOs\UpdateInvoiceItemData;
-use App\Enums\Currency;
+use App\Enums\InvoiceAuditAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMode;
 use App\Enums\PaymentStatus;
@@ -27,21 +26,25 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\User;
-use App\Support\SypRounding;
+use App\Support\Amount;
+use App\Support\LinePrice;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
 
 class InvoiceService
 {
+    private const DRAFT_EXPIRED = 'انتهت مدة الفاتورة المسودة، افتح فاتورة جديدة.';
+
     public function __construct(
         private readonly InvoiceRepositoryInterface $invoices,
         private readonly ProductRepositoryInterface $products,
-        private readonly CustomerRepositoryInterface $customers,
         private readonly StockService $stock,
         private readonly PaymentService $payments,
         private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
+        private readonly CategoryFilter $categories,
     ) {}
 
     /** السوبر أدمن والأدمن: كل الفواتير. الوركر: فواتيره بس (مهما كانت الفلاتر). */
@@ -51,7 +54,7 @@ class InvoiceService
             $filters['seller_id'] = $viewer->id;
         }
 
-        return $this->invoices->paginate($filters, $perPage);
+        return $this->invoices->paginate($this->categories->resolve($filters), $perPage);
     }
 
     /** البحث عن فاتورة برقمها (للمرتجعات وتسديد الديون) */
@@ -85,9 +88,10 @@ class InvoiceService
         $invoice = $this->invoices->create([
             'customer_id' => $data->customerId,
             'seller_id' => $data->sellerId,
-            'price_tier' => $this->resolveTier($data->priceTier, $data->customerId),
+            'price_tier' => $data->priceTier ?? PriceTier::First,
             'exchange_rate' => $this->converter->rate(),
             'status' => InvoiceStatus::Draft,
+            'expires_at' => $this->draftExpiry(),
             'notes' => $data->notes,
         ]);
 
@@ -111,6 +115,7 @@ class InvoiceService
                         adjustedUnitPrice: $item->adjustedUnitPrice,
                         currency: $data->currency,
                         actorId: $data->sellerId,
+                        priceTier: $item->priceTier,
                     ));
                 } catch (BusinessException $e) {
                     // الخطأ على بند معيّن => المفتاح items.{index}.quantity / items.{index}.adjusted_unit_price
@@ -126,7 +131,7 @@ class InvoiceService
     public function addItem(Invoice $invoice, AddInvoiceItemData $data): Invoice
     {
         return $this->db->transaction(function () use ($invoice, $data) {
-            $this->ensureEditable($invoice);
+            $invoice = $this->lockEditable($invoice);
 
             $product = $this->resolveProduct($data);
             $this->assertSellable($product);
@@ -136,33 +141,43 @@ class InvoiceService
                 $data->stockSource, $data->actorId, "فاتورة {$invoice->invoice_number}"
             );
 
+            $rate = (float) $invoice->exchange_rate;
             $adjusted = $data->adjustedUnitPrice === null
                 ? null
-                : $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, (float) $invoice->exchange_rate);
+                : LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate);
 
             if ($adjusted !== null) {
-                $this->assertNotBelowCost($adjusted, (float) $product->cost_price_usd, $data->actorId, 'adjusted_unit_price');
+                $this->assertNotBelowCost(
+                    $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, $rate),
+                    (float) $product->cost_price_usd, $data->actorId, 'adjusted_unit_price'
+                );
             }
 
             $existing = $this->invoices->findItemByProduct($invoice, $product->id);
 
             if ($existing !== null) {
-                $this->invoices->updateItem($existing, [
-                    'quantity' => $existing->quantity + $data->quantity,
-                ] + ($adjusted !== null ? ['adjusted_unit_price_usd' => $adjusted] : []));
+                $changes = ['quantity' => $existing->quantity + $data->quantity];
+
+                // نفس المنتج مرة تانية مع فئة سعر مختلفة: السطر كلو بياخد السعر الجديد
+                if ($data->priceTier !== null && $data->priceTier !== $existing->price_tier) {
+                    $changes += $this->tierChange($invoice, $product, $data->priceTier);
+                }
+
+                $this->invoices->updateItem($existing, array_merge($changes, $adjusted?->adjusted() ?? []));
             } else {
-                // السعر حسب فئة سعر الزبون (أول/ثاني)
-                $listPrice = $product->priceFor($invoice->price_tier);
+                $tier = $data->priceTier ?? $invoice->price_tier;
+                $listPrice = LinePrice::fromProduct($product, $tier, $rate);
 
                 $this->invoices->createItem($invoice, [
                     'product_id' => $product->id,
                     'product_name' => $product->name,
                     'quantity' => $data->quantity,
+                    'price_tier' => $tier,
                     'cost_price_usd' => (float) $product->cost_price_usd,
-                    'real_unit_price_usd' => $listPrice,
-                    'adjusted_unit_price_usd' => $adjusted ?? $listPrice,
-                ]);
+                ] + $listPrice->real() + ($adjusted ?? $listPrice)->adjusted());
             }
+
+            $this->auditEdit($invoice, $data->actorId, $data->reason);
 
             return $this->recalculate($invoice);
         });
@@ -171,10 +186,15 @@ class InvoiceService
     public function updateItem(Invoice $invoice, InvoiceItem $item, UpdateInvoiceItemData $data): Invoice
     {
         return $this->db->transaction(function () use ($invoice, $item, $data) {
-            $this->ensureEditable($invoice);
             $this->assertItemBelongs($invoice, $item);
+            $invoice = $this->lockEditable($invoice);
+            $item->refresh();
 
             $changes = [];
+
+            if ($data->priceTier !== null && $data->priceTier !== $item->price_tier) {
+                $changes = $this->tierChange($invoice, $item->product, $data->priceTier);
+            }
 
             if ($data->quantity !== null && $data->quantity !== $item->quantity) {
                 $delta = $data->quantity - $item->quantity;
@@ -189,28 +209,30 @@ class InvoiceService
             }
 
             if ($data->adjustedUnitPrice !== null) {
-                $changes['adjusted_unit_price_usd'] = $this->converter->toUsd(
-                    $data->adjustedUnitPrice, $data->currency, (float) $invoice->exchange_rate
+                $rate = (float) $invoice->exchange_rate;
+                $this->assertNotBelowCost(
+                    $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, $rate),
+                    (float) $item->cost_price_usd, $data->actorId, 'adjusted_unit_price'
                 );
 
-                $this->assertNotBelowCost(
-                    $changes['adjusted_unit_price_usd'], (float) $item->cost_price_usd, $data->actorId, 'adjusted_unit_price'
-                );
+                $changes = array_merge($changes, LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate)->adjusted());
             }
 
             if ($changes !== []) {
                 $this->invoices->updateItem($item, $changes);
+                $this->auditEdit($invoice, $data->actorId, $data->reason);
             }
 
             return $this->recalculate($invoice);
         });
     }
 
-    public function removeItem(Invoice $invoice, InvoiceItem $item, int $actorId): Invoice
+    public function removeItem(Invoice $invoice, InvoiceItem $item, int $actorId, ?string $reason = null): Invoice
     {
-        return $this->db->transaction(function () use ($invoice, $item, $actorId) {
-            $this->ensureEditable($invoice);
+        return $this->db->transaction(function () use ($invoice, $item, $actorId, $reason) {
             $this->assertItemBelongs($invoice, $item);
+            $invoice = $this->lockEditable($invoice);
+            $item->refresh();
 
             $this->applyStock(
                 $invoice, $item->product_id, $item->quantity, StockMovementType::Return,
@@ -218,6 +240,7 @@ class InvoiceService
             );
 
             $this->invoices->deleteItem($item);
+            $this->auditEdit($invoice, $actorId, $reason);
 
             return $this->recalculate($invoice);
         });
@@ -234,53 +257,55 @@ class InvoiceService
             && $invoice->status !== InvoiceStatus::Draft
             && $invoice->customer_id !== null
             && (int) $changes['customer_id'] !== (int) $invoice->customer_id) {
-            throw ValidationException::withMessages([
-                'customer_id' => 'لا يمكن تغيير زبون فاتورة نهائية.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::CUSTOMER_CHANGE_FORBIDDEN, 'customer_id', 'لا يمكن تغيير زبون فاتورة نهائية.'
+            );
         }
 
-        // بالمسودة: تغيير الزبون أو فئة السعر بيعيد تسعير البنود حسب الدور الجديد
-        if ($invoice->status === InvoiceStatus::Draft
-            && (array_key_exists('price_tier', $changes) || array_key_exists('customer_id', $changes))) {
-            $explicit = isset($changes['price_tier']) ? PriceTier::from($changes['price_tier']) : null;
-            $customerId = array_key_exists('customer_id', $changes) ? $changes['customer_id'] : $invoice->customer_id;
-            $changes['price_tier'] = $this->resolveTier($explicit, $customerId !== null ? (int) $customerId : null);
-        } else {
-            unset($changes['price_tier']);
-        }
+        // فئة السعر على مستوى الفاتورة بتنحط على كل السطور (بالمسودة بس). تغيير الزبون ما بيغيّر أي سعر.
+        $tier = isset($changes['price_tier']) ? PriceTier::from($changes['price_tier']) : null;
+        unset($changes['price_tier']);
 
-        return $this->db->transaction(function () use ($invoice, $changes) {
-            $oldTier = $invoice->price_tier;
-            $this->invoices->update($invoice, $changes);
-
-            if ($invoice->price_tier !== $oldTier) {
-                return $this->repriceItems($invoice);
+        if ($invoice->status !== InvoiceStatus::Draft) {
+            if ($tier !== null && $tier !== $invoice->price_tier) {
+                throw $this->tierIsDraftOnly();
             }
+            $tier = null;
+        }
 
-            return $this->invoices->loadDetails($invoice);
+        return $this->db->transaction(function () use ($invoice, $changes, $tier, $data) {
+            $invoice = $this->lockEditable($invoice);
+            $this->invoices->update($invoice, $changes + ($tier !== null ? ['price_tier' => $tier] : []));
+            $this->auditEdit($invoice, $data->actorId, $data->reason);
+
+            return $tier !== null ? $this->applyTierToAllItems($invoice, $tier) : $this->invoices->loadDetails($invoice);
         });
     }
 
-    /** إنهاء المسودة مع تحديد الدفع: كامل، جزئي، أو دين */
+    /** إنهاء المسودة مع تحديد الدفع: كامل أو دين */
     public function finalize(Invoice $invoice, PaymentPlanData $plan, int $actorId): Invoice
     {
         return $this->db->transaction(function () use ($invoice, $plan, $actorId) {
+            $invoice = $this->invoices->lockForUpdate($invoice->id);
+            $this->assertDraftUsable($invoice);
+
             if ($invoice->status !== InvoiceStatus::Draft) {
                 throw new BusinessException('يمكن إنهاء المسودات فقط.', ErrorCode::DRAFT_NOT_FOUND, 404);
             }
 
             if ($invoice->items()->doesntExist()) {
-                throw ValidationException::withMessages(['items' => 'لا يمكن إنهاء فاتورة فارغة.']);
+                throw BusinessException::rule(ErrorCode::INVOICE_EMPTY, 'items', 'لا يمكن إنهاء فاتورة فارغة.');
             }
 
-            $total = (float) $invoice->adjusted_total_usd;
-            $payment = $this->resolvePayment($invoice, $plan, $total, (float) $invoice->exchange_rate, $actorId);
+            $payment = $this->resolvePayment($invoice, $plan, $actorId);
 
             $this->invoices->update($invoice, [
                 'status' => InvoiceStatus::Final,
                 'finalized_at' => now(),
+                'expires_at' => null,
                 'paid_usd' => 0,
-                'payment_status' => PaymentStatus::resolve($total, 0.0),
+                'paid_syp' => 0,
+                'payment_status' => PaymentStatus::resolve($invoice->total(), Amount::zero()),
                 'due_date' => $plan->mode === PaymentMode::Full ? null : $plan->dueDate,
             ]);
 
@@ -295,9 +320,8 @@ class InvoiceService
     /** تعديل الأسعار المعدّلة فقط. جدول المنتجات لا يُمسّ أبداً. */
     public function adjustPrices(Invoice $invoice, AdjustInvoicePricesData $data, User $actor): Invoice
     {
-        $this->ensureEditable($invoice);
-
         return $this->db->transaction(function () use ($invoice, $data, $actor) {
+            $invoice = $this->lockEditable($invoice);
             $invoice->load('items');
             $rate = (float) $invoice->exchange_rate;
 
@@ -306,104 +330,179 @@ class InvoiceService
                 $item = $invoice->items->firstWhere('id', $itemId);
 
                 if ($item === null) {
-                    throw ValidationException::withMessages([
-                        'items' => "البند رقم {$itemId} لا يتبع هذه الفاتورة.",
-                    ]);
+                    throw BusinessException::rule(
+                        ErrorCode::ITEM_NOT_IN_INVOICE, 'items', "البند رقم {$itemId} لا يتبع هذه الفاتورة."
+                    );
                 }
 
                 $priceUsd = $this->converter->toUsd($price, $data->currency, $rate);
                 $field = 'items.'.array_search($itemId, array_keys($data->prices), true).'.adjusted_unit_price';
                 $this->assertNotBelowCost($priceUsd, (float) $item->cost_price_usd, $actor, $field);
 
-                $this->invoices->updateItem($item, [
-                    'adjusted_unit_price_usd' => $priceUsd,
-                ]);
+                $this->invoices->updateItem($item, LinePrice::typed($price, $data->currency, $rate)->adjusted());
             }
+
+            $this->auditEdit($invoice, $actor->id, $data->reason);
 
             return $this->recalculate($invoice);
         });
     }
 
-    /** إلغاء مسودة أو فاتورة نهائية مع إرجاع المخزون (ممنوع إن كانت عليها دفعات) */
-    public function cancel(Invoice $invoice, int $userId): Invoice
+    /**
+     * إلغاء مع إرجاع المخزون:
+     * - المسودة: صاحبها (أو الأدمن)، والسبب اختياري.
+     * - النهائية: السوبر أدمن بس، والسبب إجباري، وممنوع إذا عليها دفعات أو مرتجعات.
+     */
+    public function cancel(Invoice $invoice, User $actor, ?string $reason): Invoice
     {
-        $this->ensureEditable($invoice);
+        return $this->db->transaction(function () use ($invoice, $actor, $reason) {
+            $invoice = $this->invoices->lockForUpdate($invoice->id);
+            $this->assertDraftUsable($invoice);
 
-        if ((float) $invoice->paid_usd > 0) {
-            throw ValidationException::withMessages([
-                'invoice' => 'على الفاتورة دفعات مسجّلة. أبطِل الدفعات أولاً (سوبر أدمن) ثم ألغِ الفاتورة.',
-            ]);
-        }
+            if ($invoice->status !== InvoiceStatus::Draft) {
+                if (! $actor->role->canEditFinalInvoices()) {
+                    throw new BusinessException('إلغاء الفاتورة بعد إنهائها للسوبر أدمن بس.', ErrorCode::FORBIDDEN, 403);
+                }
 
-        return $this->db->transaction(function () use ($invoice, $userId) {
-            $invoice->load('items');
+                $this->ensureEditable($invoice);
 
-            foreach ($invoice->items as $item) {
-                $this->applyStock(
-                    $invoice, $item->product_id, $item->quantity, StockMovementType::Return,
-                    StockSource::Invoice, $userId, "إلغاء فاتورة {$invoice->invoice_number}"
-                );
+                if (blank($reason)) {
+                    throw BusinessException::rule(ErrorCode::VALIDATION_FAILED, 'reason', 'اكتب سبب إلغاء الفاتورة.');
+                }
+
+                if (! $invoice->paid()->isSettled()) {
+                    throw BusinessException::rule(
+                        ErrorCode::INVOICE_HAS_PAYMENTS, 'invoice', 'على الفاتورة دفعات مسجّلة. أبطِل الدفعات أولاً (سوبر أدمن) ثم ألغِ الفاتورة.'
+                    );
+                }
             }
 
+            $this->releaseStock($invoice, $actor->id, "إلغاء فاتورة {$invoice->invoice_number}");
             $this->invoices->update($invoice, ['status' => InvoiceStatus::Cancelled]);
+            $this->invoices->audit($invoice, InvoiceAuditAction::Cancel, $actor->id, $reason);
 
             return $this->invoices->loadDetails($invoice);
         });
     }
 
-    public function ensureEditable(Invoice $invoice): void
+    /** إلغاء كل المسودات يلي خلصت مدتها (من الـ scheduler). بيرجع عددها. */
+    public function expireDueDrafts(): int
     {
-        if ($invoice->status === InvoiceStatus::Cancelled) {
-            throw ValidationException::withMessages(['invoice' => 'لا يمكن تعديل فاتورة ملغاة.']);
+        return $this->invoices->expiredDraftIds()->filter(fn (int $id) => $this->expireDraft($id))->count();
+    }
+
+    /** المسودة الملغاة أو يلي خلصت مدتها: 404 draft_not_found. (إذا لسا ما مرق عليها الـ scheduler منلغيها هون) */
+    public function assertDraftUsable(Invoice $invoice): void
+    {
+        if ($invoice->isExpiredDraft()) {
+            // ضمن transaction شغّالة الإلغاء بينرجع مع الخطأ، والـ scheduler بيكمّلها
+            $this->expireDraft($invoice->id);
+
+            throw new BusinessException(self::DRAFT_EXPIRED, ErrorCode::DRAFT_NOT_FOUND, 404);
         }
 
-        if ($invoice->status === InvoiceStatus::Replaced) {
-            throw ValidationException::withMessages([
-                'invoice' => 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، اشتغل على الفاتورة الجديدة.',
-            ]);
-        }
-
-        if ((float) $invoice->returned_usd > 0) {
-            throw ValidationException::withMessages(['invoice' => 'لا يمكن تعديل فاتورة عليها مرتجعات.']);
+        if ($invoice->isCancelledDraft()) {
+            throw new BusinessException(
+                $invoice->expires_at?->isPast() ? self::DRAFT_EXPIRED : 'هي المسودة انلغت، افتح فاتورة جديدة.',
+                ErrorCode::DRAFT_NOT_FOUND,
+                404,
+            );
         }
     }
 
-    private function resolvePayment(Invoice $invoice, PaymentPlanData $plan, float $total, float $rate, int $actorId): ?PaymentData
+    private function expireDraft(int $id): bool
     {
-        if ($plan->mode !== PaymentMode::Full && $invoice->customer_id === null) {
-            throw new BusinessException(
-                'اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.',
-                ErrorCode::CUSTOMER_REQUIRED,
-                422,
-                ['customer_id' => ['اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.']],
+        return $this->db->transaction(function () use ($id) {
+            $invoice = $this->invoices->lockForUpdate($id);
+
+            // ممكن انتهت أو انلغت بين القراءة والقفل
+            if (! $invoice->isExpiredDraft()) {
+                return false;
+            }
+
+            $this->releaseStock($invoice, null, "انتهت مدة المسودة {$invoice->invoice_number}");
+            $this->invoices->update($invoice, ['status' => InvoiceStatus::Cancelled]);
+            $this->invoices->audit($invoice, InvoiceAuditAction::Expire, null, null);
+
+            return true;
+        });
+    }
+
+    private function draftExpiry(): ?CarbonInterface
+    {
+        $ttl = (int) config('invoices.draft_ttl_minutes');
+
+        return $ttl > 0 ? now()->addMinutes($ttl) : null;
+    }
+
+    private function releaseStock(Invoice $invoice, ?int $actorId, string $note): void
+    {
+        foreach ($invoice->load('items')->items as $item) {
+            $this->applyStock(
+                $invoice, $item->product_id, $item->quantity, StockMovementType::Return, StockSource::Invoice, $actorId, $note
+            );
+        }
+    }
+
+    /** يقفل الفاتورة ويتأكد إنها لسا قابلة للتعديل (حتى ما يتداخل تعديل مع إنهاء أو إلغاء) */
+    private function lockEditable(Invoice $invoice): Invoice
+    {
+        $invoice = $this->invoices->lockForUpdate($invoice->id);
+        $this->ensureEditable($invoice);
+
+        return $invoice;
+    }
+
+    /** تعديل الفاتورة النهائية بينكتب بسجلها. المسودة لا. */
+    private function auditEdit(Invoice $invoice, int $actorId, ?string $reason): void
+    {
+        if ($invoice->status === InvoiceStatus::Final) {
+            $this->invoices->audit($invoice, InvoiceAuditAction::Edit, $actorId, $reason);
+        }
+    }
+
+    public function ensureEditable(Invoice $invoice): void
+    {
+        $this->assertDraftUsable($invoice);
+
+        if ($invoice->status === InvoiceStatus::Cancelled) {
+            throw BusinessException::rule(ErrorCode::INVOICE_CANCELLED, 'invoice', 'لا يمكن تعديل فاتورة ملغاة.');
+        }
+
+        if ($invoice->status === InvoiceStatus::Replaced) {
+            throw BusinessException::rule(
+                ErrorCode::INVOICE_REPLACED, 'invoice', 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، اشتغل على الفاتورة الجديدة.'
             );
         }
 
+        if ((float) $invoice->returned_usd > 0) {
+            throw BusinessException::rule(
+                ErrorCode::INVOICE_HAS_RETURNS, 'invoice', 'لا يمكن تعديل فاتورة عليها مرتجعات.'
+            );
+        }
+    }
+
+    private function resolvePayment(Invoice $invoice, PaymentPlanData $plan, int $actorId): ?PaymentData
+    {
         if ($plan->mode === PaymentMode::Debt) {
+            if ($invoice->customer_id === null) {
+                throw BusinessException::rule(
+                    ErrorCode::CUSTOMER_REQUIRED, 'customer_id', 'اربط الفاتورة بزبون قبل البيع بالدين أو بدفعة جزئية.'
+                );
+            }
+
             return null;
         }
 
-        if ($plan->mode === PaymentMode::Full) {
-            if ($total <= PaymentStatus::TOLERANCE) {
-                return null;
-            }
+        $due = $invoice->total();
 
-            // بالليرة: المجموع المقرّب (مجموع أسعار الوحدات المقرّبة)
-            $amount = $plan->currency === Currency::Syp ? (float) $invoice->adjusted_total_syp : round($total, 4);
-
-            return new PaymentData($amount, $plan->currency, $plan->method, $plan->note, $actorId);
+        if ($due->isSettled()) {
+            return null;
         }
 
-        $paid = (float) ($plan->amount ?? 0);
-        $paidUsd = $this->converter->toUsd($paid, $plan->currency, $plan->currency === Currency::Syp ? $invoice->sypRate() : $rate);
-
-        if ($paidUsd >= $total - PaymentStatus::TOLERANCE) {
-            throw ValidationException::withMessages([
-                'paid_amount' => 'المبلغ يغطي كامل الفاتورة، استخدم payment_mode=full.',
-            ]);
-        }
-
-        return new PaymentData($paid, $plan->currency, $plan->method, $plan->note, $actorId);
+        return new PaymentData(
+            $this->payments->fullAmount($due, $plan->currency), $plan->currency, $plan->method, $plan->note, $actorId
+        );
     }
 
     private function resolveProduct(AddInvoiceItemData $data): Product
@@ -426,7 +525,7 @@ class InvoiceService
         int $quantity,
         StockMovementType $type,
         StockSource $source,
-        int $actorId,
+        ?int $actorId,
         string $note,
     ): void {
         $this->stock->apply(new StockChangeData(
@@ -444,25 +543,18 @@ class InvoiceService
     {
         $invoice->load('items');
 
-        $real = round($invoice->items->sum(
-            fn (InvoiceItem $i) => $i->quantity * (float) $i->real_unit_price_usd
-        ), 4);
-        $adjusted = round($invoice->items->sum(
-            fn (InvoiceItem $i) => $i->quantity * (float) $i->adjusted_unit_price_usd
-        ), 4);
-        $rate = (float) $invoice->exchange_rate;
-        $realSyp = round($invoice->items->sum(
-            fn (InvoiceItem $i) => $i->quantity * SypRounding::unitPrice($i->real_unit_price_usd, $rate)
-        ), 2);
-        $adjustedSyp = round($invoice->items->sum(
-            fn (InvoiceItem $i) => $i->quantity * SypRounding::unitPrice($i->adjusted_unit_price_usd, $rate)
-        ), 2);
-        $paid = (float) $invoice->paid_usd;
+        $real = $invoice->items->reduce(fn (Amount $sum, InvoiceItem $i) => $sum->plus($i->realTotal()), Amount::zero());
+        $adjusted = $invoice->items->reduce(fn (Amount $sum, InvoiceItem $i) => $sum->plus($i->adjustedTotal()), Amount::zero());
+        $paid = $invoice->paid();
 
-        if ($paid - $adjusted > PaymentStatus::TOLERANCE) {
-            throw ValidationException::withMessages([
-                'invoice' => 'لا يمكن تخفيض إجمالي الفاتورة تحت المبلغ المدفوع عليها. أبطِل دفعة أولاً (سوبر أدمن).',
-            ]);
+        if ($paid->usd > 0 || $paid->syp > 0) {
+            if (! $this->payments->reallocate($invoice, $adjusted)) {
+                throw BusinessException::rule(
+                    ErrorCode::TOTAL_BELOW_PAID, 'invoice', 'لا يمكن تخفيض إجمالي الفاتورة تحت المبلغ المدفوع عليها. أبطِل دفعة أولاً (سوبر أدمن).'
+                );
+            }
+
+            $paid = $this->payments->allocated($invoice);
         }
 
         $isFinal = $invoice->status === InvoiceStatus::Final;
@@ -476,45 +568,45 @@ class InvoiceService
         }
 
         $this->invoices->update($invoice, [
-            'real_total_usd' => $real,
-            'adjusted_total_usd' => $adjusted,
-            'real_total_syp' => $realSyp,
-            'adjusted_total_syp' => $adjustedSyp,
+            'real_total_usd' => $real->usd,
+            'adjusted_total_usd' => $adjusted->usd,
+            'real_total_syp' => $real->syp,
+            'adjusted_total_syp' => $adjusted->syp,
+            'paid_usd' => $paid->usd,
+            'paid_syp' => $paid->syp,
             'payment_status' => $status,
         ]);
 
         return $this->invoices->loadDetails($invoice);
     }
 
-    /** فئة السعر: يلي انبعتت صراحة، وإلا فئة الزبون، وإلا السعر الأول */
-    private function resolveTier(?PriceTier $explicit, ?int $customerId): PriceTier
+    /** سطر تبدّل من سعر أول لثاني (أو العكس): بياخد سعر القائمة الجديد */
+    private function tierChange(Invoice $invoice, Product $product, PriceTier $tier): array
     {
-        if ($explicit !== null) {
-            return $explicit;
+        if ($invoice->status !== InvoiceStatus::Draft) {
+            throw $this->tierIsDraftOnly();
         }
 
-        if ($customerId !== null) {
-            return $this->customers->find($customerId)?->price_tier ?? PriceTier::First;
-        }
+        $price = LinePrice::fromProduct($product, $tier, (float) $invoice->exchange_rate);
 
-        return PriceTier::First;
+        return ['price_tier' => $tier] + $price->real() + $price->adjusted();
     }
 
-    /** إعادة تسعير بنود المسودة بعد تغيير فئة السعر (البند يلي سعره معدّل يدوياً بيضل متل ما هو) */
-    private function repriceItems(Invoice $invoice): Invoice
+    private function tierIsDraftOnly(): BusinessException
     {
-        $invoice->load('items.product');
+        return BusinessException::rule(
+            ErrorCode::PRICE_TIER_DRAFT_ONLY, 'price_tier', 'تبديل السعر بين الأول والثاني بالمسودة بس. بالفاتورة النهائية عدّل السعر نفسه.'
+        );
+    }
 
-        foreach ($invoice->items as $item) {
-            if ($item->product === null) {
-                continue;
-            }
+    /** فئة سعر وحدة لكل سطور المسودة (السطر يلي سعره معدّل بالإيد بيضل سعره متل ما هو) */
+    private function applyTierToAllItems(Invoice $invoice, PriceTier $tier): Invoice
+    {
+        foreach ($invoice->load('items.product')->items as $item) {
+            $price = LinePrice::fromProduct($item->product, $tier, (float) $invoice->exchange_rate);
 
-            $wasListPrice = abs((float) $item->adjusted_unit_price_usd - (float) $item->real_unit_price_usd) < 0.00005;
-            $newPrice = $item->product->priceFor($invoice->price_tier);
-
-            $this->invoices->updateItem($item, ['real_unit_price_usd' => $newPrice]
-                + ($wasListPrice ? ['adjusted_unit_price_usd' => $newPrice] : []));
+            $this->invoices->updateItem($item, ['price_tier' => $tier] + $price->real()
+                + (LinePrice::isListPrice($item) ? $price->adjusted() : []));
         }
 
         return $this->recalculate($invoice);
@@ -544,9 +636,9 @@ class InvoiceService
     private function assertSellable(Product $product): void
     {
         if (! $product->is_active) {
-            throw ValidationException::withMessages([
-                'items' => "المنتج «{$product->name}» غير متاح للبيع.",
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::PRODUCT_INACTIVE, 'items', "المنتج «{$product->name}» غير متاح للبيع."
+            );
         }
     }
 

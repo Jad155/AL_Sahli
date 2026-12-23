@@ -55,6 +55,18 @@ class Product extends Model
         return $this->belongsTo(Category::class);
     }
 
+    /** صور المنتج بالترتيب، والأساسية هي يلي مسارها = image_path */
+    public function images(): HasMany
+    {
+        return $this->hasMany(ProductImage::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /** مفتاح الفئة الرئيسية (human, dental...) حتى لو المنتج بتصنيف فرعي */
+    public function mainCategoryKey(): ?string
+    {
+        return $this->category?->key ?? $this->category?->parent?->key;
+    }
+
     public function isLowStock(): bool
     {
         return $this->stock_quantity <= $this->min_stock_alert;

@@ -17,19 +17,6 @@ class CurrencyConverter
         return $this->rates->currentRate();
     }
 
-    public function usdToSyp(
-        float|string|null $usd,
-        ?float $rate = null
-    ): float {
-        if ($usd === null || $usd === '') {
-            return 0.0;
-        }
-
-        $exchangeRate = $rate ?? $this->rate();
-
-        return round((float) $usd * $exchangeRate, 2);
-    }
-
     public function toUsd(
         float $amount,
         Currency $currency,

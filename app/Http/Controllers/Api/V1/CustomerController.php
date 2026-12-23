@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\SaveCustomerRequest;
@@ -9,7 +10,6 @@ use App\Http\Resources\CustomerResource;
 use App\Models\Customer;
 use App\Services\CustomerService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class CustomerController extends Controller
 {
@@ -17,10 +17,10 @@ class CustomerController extends Controller
         private readonly CustomerService $service,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(ListRequest $request): JsonResponse
     {
         return ApiResponse::paginated(
-            $this->service->list($request->query('search'), $request->query('price_tier'), $this->perPage($request)),
+            $this->service->list($request->filters('search', 'price_tier', 'has_debt', 'date_from', 'date_to'), $this->perPage($request)),
             CustomerResource::class,
         );
     }

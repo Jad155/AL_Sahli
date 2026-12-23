@@ -3,6 +3,7 @@
 namespace App\DTOs;
 
 use App\Enums\Currency;
+use App\Enums\PriceTier;
 use App\Enums\StockSource;
 
 final readonly class AddInvoiceItemData
@@ -15,5 +16,7 @@ final readonly class AddInvoiceItemData
         public Currency $currency,
         public int $actorId,
         public StockSource $stockSource = StockSource::Invoice,
+        public ?PriceTier $priceTier = null, // null = فئة الفاتورة (الافتراضي: الأول)
+        public ?string $reason = null, // سبب التعديل على فاتورة نهائية
     ) {}
 }

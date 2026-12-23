@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
+use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\CategoryRepositoryInterface;
 use App\DTOs\CategoryData;
 use App\Models\Category;
+use App\Models\User;
+use App\Support\ErrorCode;
 use Illuminate\Support\Collection;
-use Illuminate\Validation\ValidationException;
 
 class CategoryService
 {
@@ -29,35 +31,68 @@ class CategoryService
         return $this->categories->loadDetails($category);
     }
 
-    public function create(CategoryData $data): Category
+    public function create(CategoryData $data, User $actor): Category
     {
+        if ($data->parentId === null) {
+            $this->assertCanManageMain($actor);
+        }
+
         $this->assertValidParent(null, $data->parentId);
 
         return $this->categories->loadDetails($this->categories->create($data->toAttributes()));
     }
 
-    public function update(Category $category, CategoryData $data): Category
+    public function update(Category $category, CategoryData $data, User $actor): Category
     {
+        $becomesMain = $category->parent_id !== null && $data->parentId === null;
+        $changesLabels = $data->setsLabels() && $category->only(['first_price_label', 'second_price_label'])
+            !== ['first_price_label' => $data->firstPriceLabel, 'second_price_label' => $data->secondPriceLabel];
+
+        if ($becomesMain || $changesLabels) {
+            $this->assertCanManageMain($actor);
+        }
+
         $this->assertValidParent($category, $data->parentId);
+
+        // الفئة الأساسية (إلها key) بتضل رئيسية
+        if ($category->key !== null && $data->parentId !== null) {
+            throw BusinessException::rule(
+                ErrorCode::CATEGORY_PROTECTED, 'parent_id', 'هي فئة أساسية وما بتصير تصنيف فرعي.'
+            );
+        }
 
         return $this->categories->loadDetails($this->categories->update($category, $data->toAttributes()));
     }
 
     public function delete(Category $category): void
     {
+        if ($category->key !== null) {
+            throw BusinessException::rule(
+                ErrorCode::CATEGORY_PROTECTED, 'category', 'هي فئة أساسية وما بتنحذف. فيك تعدّل اسمها أو توقفها (is_active = false).'
+            );
+        }
+
         if ($this->categories->hasChildren($category)) {
-            throw ValidationException::withMessages([
-                'category' => 'لا يمكن حذف فئة فيها تصنيفات، احذف التصنيفات أو انقلها أولاً.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::CATEGORY_NOT_EMPTY, 'category', 'لا يمكن حذف فئة فيها تصنيفات، احذف التصنيفات أو انقلها أولاً.'
+            );
         }
 
         if ($this->categories->hasProducts($category)) {
-            throw ValidationException::withMessages([
-                'category' => 'لا يمكن حذف فئة فيها منتجات، انقل المنتجات لفئة ثانية أولاً.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::CATEGORY_NOT_EMPTY, 'category', 'لا يمكن حذف فئة فيها منتجات، انقل المنتجات لفئة ثانية أولاً.'
+            );
         }
 
         $this->categories->delete($category);
+    }
+
+    /** الفئات الرئيسية وأسماء أسعارها: السوبر أدمن بس */
+    private function assertCanManageMain(User $actor): void
+    {
+        if (! $actor->role->canManageMainCategories()) {
+            throw new BusinessException('إضافة فئة رئيسية أو تغيير أسماء أسعارها للسوبر أدمن بس.', ErrorCode::FORBIDDEN, 403);
+        }
     }
 
     /** مستويين فقط: فئة رئيسية ← تصنيف */
@@ -68,21 +103,21 @@ class CategoryService
         }
 
         if ($category !== null && $parentId === (int) $category->id) {
-            throw ValidationException::withMessages(['parent_id' => 'الفئة ما بتصير أب لنفسها.']);
+            throw BusinessException::rule(ErrorCode::INVALID_PARENT_CATEGORY, 'parent_id', 'الفئة ما بتصير أب لنفسها.');
         }
 
         $parent = Category::query()->find($parentId);
 
         if ($parent === null || $parent->parent_id !== null) {
-            throw ValidationException::withMessages([
-                'parent_id' => 'الأب لازم يكون فئة رئيسية (مو تصنيف فرعي).',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::INVALID_PARENT_CATEGORY, 'parent_id', 'الأب لازم يكون فئة رئيسية (مو تصنيف فرعي).'
+            );
         }
 
         if ($category !== null && $this->categories->hasChildren($category)) {
-            throw ValidationException::withMessages([
-                'parent_id' => 'هالفئة فيها تصنيفات، ما بتصير تصنيف فرعي.',
-            ]);
+            throw BusinessException::rule(
+                ErrorCode::INVALID_PARENT_CATEGORY, 'parent_id', 'هالفئة فيها تصنيفات، ما بتصير تصنيف فرعي.'
+            );
         }
     }
 }

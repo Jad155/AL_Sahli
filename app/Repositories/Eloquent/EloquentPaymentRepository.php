@@ -9,7 +9,9 @@ use App\Enums\PaymentStatus;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
+use App\Support\Amount;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -29,11 +31,12 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         return $payment;
     }
 
-    public function createAllocation(Payment $payment, Invoice $invoice, float $amountUsd): PaymentAllocation
+    public function createAllocation(Payment $payment, Invoice $invoice, Amount $amount): PaymentAllocation
     {
         return $payment->allocations()->create([
             'invoice_id' => $invoice->id,
-            'amount_usd' => round($amountUsd, 4),
+            'amount_usd' => $amount->usd,
+            'amount_syp' => $amount->syp,
         ]);
     }
 
@@ -42,13 +45,30 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         return Payment::query()->lockForUpdate()->findOrFail($payment->id);
     }
 
-    public function allocatedToInvoice(int $invoiceId): float
+    public function allocatedToInvoice(int $invoiceId): Amount
     {
-        return (float) PaymentAllocation::query()
+        return PaymentAllocation::query()
             ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
             ->where('payment_allocations.invoice_id', $invoiceId)
             ->whereNull('payments.voided_at')
-            ->sum('payment_allocations.amount_usd');
+            ->get(['payment_allocations.amount_usd', 'payment_allocations.amount_syp'])
+            ->reduce(fn (Amount $sum, PaymentAllocation $a) => $sum->plus($a->money()), Amount::zero());
+    }
+
+    public function activeAllocationsForUpdate(int $invoiceId): Collection
+    {
+        return PaymentAllocation::query()
+            ->with('payment')
+            ->where('invoice_id', $invoiceId)
+            ->whereHas('payment', fn ($q) => $q->whereNull('voided_at'))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    public function updateAllocation(PaymentAllocation $allocation, Amount $amount): void
+    {
+        $allocation->update(['amount_usd' => $amount->usd, 'amount_syp' => $amount->syp]);
     }
 
     public function openInvoicesForUpdate(int $customerId): Collection
@@ -84,17 +104,11 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         return Payment::query()
             ->with(['customer:id,name', 'receiver:id,name', 'allocations.invoice:id,invoice_number'])
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
+            ->when($filters['received_by'] ?? null, fn ($q, $v) => $q->where('received_by', $v))
             ->when($filters['method'] ?? null, fn ($q, $v) => $q->where('method', $v))
             ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('paid_at', '>=', $v))
             ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('paid_at', '<=', $v))
-            ->when(
-                isset($filters['voided']) && $filters['voided'] !== '',
-                function ($q) use ($filters) {
-                    filter_var($filters['voided'], FILTER_VALIDATE_BOOLEAN)
-                        ? $q->whereNotNull('voided_at')
-                        : $q->whereNull('voided_at');
-                }
-            )
+            ->when(isset($filters['voided']), fn ($q) => $filters['voided'] ? $q->whereNotNull('voided_at') : $q->whereNull('voided_at'))
             ->latest('paid_at')
             ->latest('id')
             ->paginate($perPage);
@@ -120,11 +134,11 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 COALESCE(SUM(adjusted_total_usd), 0) AS invoiced_usd,
                 COALESCE(SUM(adjusted_total_syp), 0) AS invoiced_syp,
                 COALESCE(SUM(paid_usd), 0) AS paid_usd,
-                COALESCE(SUM(paid_usd * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate)), 0) AS paid_syp,
+                COALESCE(SUM(paid_syp), 0) AS paid_syp,
                 COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS debt_usd,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS debt_syp,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURDATE() THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS debt_syp,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
                 COUNT(CASE WHEN payment_status <> 'paid' THEN 1 END) AS open_invoices
             ")
             ->first();
@@ -154,21 +168,22 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         ];
     }
 
-    public function debtSummary(): array
+    public function debtSummary(array $filters): array
     {
         $r = DB::table('invoices')
             ->where('status', InvoiceStatus::Final->value)
             ->whereNull('deleted_at')
             ->whereNotNull('customer_id')
             ->where('payment_status', '<>', PaymentStatus::Paid->value)
+            ->tap(fn ($q) => $this->debtFilters($q, $filters))
             ->selectRaw("
                 COUNT(*) AS open_invoices,
                 COUNT(DISTINCT customer_id) AS debtors,
                 COALESCE(SUM(adjusted_total_usd - paid_usd), 0) AS debt_usd,
-                COALESCE(SUM((adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate)), 0) AS debt_syp,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN (adjusted_total_usd - paid_usd) * COALESCE(adjusted_total_syp / NULLIF(adjusted_total_usd, 0), exchange_rate) ELSE 0 END), 0) AS overdue_syp,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() THEN 1 ELSE 0 END), 0) AS overdue_invoices
+                COALESCE(SUM(adjusted_total_syp - paid_syp), 0) AS debt_syp,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) AS overdue_invoices
             ")
             ->first();
 
@@ -183,21 +198,22 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         ];
     }
 
-    public function debtors(string $sort, int $perPage): LengthAwarePaginator
+    public function debtors(array $filters, string $sort, int $perPage): LengthAwarePaginator
     {
         return DB::table('invoices')
             ->join('customers', 'customers.id', '=', 'invoices.customer_id')
             ->where('invoices.status', InvoiceStatus::Final->value)
             ->whereNull('invoices.deleted_at')
             ->where('invoices.payment_status', '<>', PaymentStatus::Paid->value)
+            ->tap(fn ($q) => $this->debtFilters($q, $filters))
             ->selectRaw("
                 invoices.customer_id,
                 customers.name AS customer_name,
                 customers.phone AS customer_phone,
                 COUNT(*) AS open_invoices,
                 SUM(invoices.adjusted_total_usd - invoices.paid_usd) AS debt_usd,
-                SUM((invoices.adjusted_total_usd - invoices.paid_usd) * COALESCE(invoices.adjusted_total_syp / NULLIF(invoices.adjusted_total_usd, 0), invoices.exchange_rate)) AS debt_syp,
-                SUM(CASE WHEN invoices.due_date IS NOT NULL AND invoices.due_date < CURDATE() THEN invoices.adjusted_total_usd - invoices.paid_usd ELSE 0 END) AS overdue_usd,
+                SUM(invoices.adjusted_total_syp - invoices.paid_syp) AS debt_syp,
+                SUM(CASE WHEN invoices.due_date IS NOT NULL AND invoices.due_date < CURRENT_DATE THEN invoices.adjusted_total_usd - invoices.paid_usd ELSE 0 END) AS overdue_usd,
                 MIN(COALESCE(invoices.finalized_at, invoices.created_at)) AS oldest_invoice_at
             ")
             ->groupBy('invoices.customer_id', 'customers.name', 'customers.phone')
@@ -276,6 +292,16 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         ];
     }
 
+    /** فلاتر الديون (التاريخ = تاريخ الفاتورة) */
+    private function debtFilters(QueryBuilder $query, array $filters): void
+    {
+        $query
+            ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('invoices.customer_id', $v))
+            ->when($filters['seller_id'] ?? null, fn ($q, $v) => $q->where('invoices.seller_id', $v))
+            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '>=', $v))
+            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '<=', $v));
+    }
+
     private function openInvoicesQuery(int $customerId): Builder
     {
         return Invoice::query()
@@ -299,35 +325,30 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
             ->get();
     }
 
-    public function moveAllocation(PaymentAllocation $allocation, int $toInvoiceId, float $amountUsd): void
+    public function moveAllocation(PaymentAllocation $allocation, int $toInvoiceId, Amount $amount): PaymentAllocation
     {
-        $amountUsd = round($amountUsd, 4);
+        $left = $allocation->money()->minus($amount);
 
-        if ($amountUsd >= (float) $allocation->amount_usd - 0.00005) {
+        if ($left->isSettled()) {
             $allocation->update(['invoice_id' => $toInvoiceId]);
 
-            return;
+            return $allocation;
         }
 
-        $allocation->update(['amount_usd' => round((float) $allocation->amount_usd - $amountUsd, 4)]);
+        $this->updateAllocation($allocation, $left);
 
-        PaymentAllocation::create([
+        return PaymentAllocation::create([
             'payment_id' => $allocation->payment_id,
             'invoice_id' => $toInvoiceId,
-            'amount_usd' => $amountUsd,
+            'amount_usd' => $amount->usd,
+            'amount_syp' => $amount->syp,
         ]);
     }
 
-    public function releaseAllocation(PaymentAllocation $allocation, float $amountUsd): void
+    public function releaseAllocation(PaymentAllocation $allocation, Amount $amount): void
     {
-        $left = round((float) $allocation->amount_usd - $amountUsd, 4);
+        $left = $allocation->money()->minus($amount);
 
-        if ($left <= 0.00005) {
-            $allocation->delete();
-
-            return;
-        }
-
-        $allocation->update(['amount_usd' => $left]);
+        $left->isSettled() ? $allocation->delete() : $this->updateAllocation($allocation, $left);
     }
 }

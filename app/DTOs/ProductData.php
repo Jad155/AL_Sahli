@@ -21,11 +21,13 @@ final readonly class ProductData
         public bool $isActive,
         public int $initialStock = 0,
         public ?UploadedFile $image = null,
+        public array $images = [],       // صور إضافية (UploadedFile[])
+        public ?array $only = null,       // بالتعديل: الأعمدة يلي بتتغير بس
     ) {}
 
     public function toAttributes(): array
     {
-        return [
+        $attributes = [
             'name' => $this->name,
             'category_id' => $this->categoryId,
             'product_code' => $this->productCode,
@@ -38,5 +40,7 @@ final readonly class ProductData
             'min_stock_alert' => $this->minStockAlert,
             'is_active' => $this->isActive,
         ];
+
+        return $this->only === null ? $attributes : array_intersect_key($attributes, array_flip($this->only));
     }
 }

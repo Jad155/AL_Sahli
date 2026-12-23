@@ -16,6 +16,7 @@ class EloquentCategoryRepository implements CategoryRepositoryInterface
             ->when($activeOnly, fn ($q) => $q->where('is_active', true))
             ->with(['children' => fn ($q) => $q
                 ->when($activeOnly, fn ($q) => $q->where('is_active', true))
+                ->with('parent')
                 ->withCount('products')])
             ->withCount('products')
             ->orderBy('sort_order')
@@ -26,7 +27,7 @@ class EloquentCategoryRepository implements CategoryRepositoryInterface
     public function list(array $filters): Collection
     {
         return Category::query()
-            ->with('parent:id,name')
+            ->with('parent')
             ->withCount('products')
             ->when(array_key_exists('parent_id', $filters), fn ($q) => $filters['parent_id'] === null
                 ? $q->whereNull('parent_id')
@@ -36,6 +37,13 @@ class EloquentCategoryRepository implements CategoryRepositoryInterface
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
+    }
+
+    public function idByKey(string $key): ?int
+    {
+        $id = Category::query()->where('key', $key)->value('id');
+
+        return $id !== null ? (int) $id : null;
     }
 
     public function idsWithChildren(int $categoryId): array
@@ -77,7 +85,7 @@ class EloquentCategoryRepository implements CategoryRepositoryInterface
 
     public function loadDetails(Category $category): Category
     {
-        return $category->load(['parent:id,name', 'children' => fn ($q) => $q->withCount('products')])
+        return $category->load(['parent', 'children' => fn ($q) => $q->with('parent')->withCount('products')])
             ->loadCount('products');
     }
 }

@@ -23,7 +23,7 @@ class StoreInvoiceRequest extends FormRequest
     {
         return array_merge([
             'customer_id' => ['nullable', Rule::exists('customers', 'id')->whereNull('deleted_at')],
-            // اختياري: first|second، إذا ما انبعت بياخد فئة سعر الزبون (وبدون زبون: first)
+            // اختياري: first|second، إذا ما انبعت: first
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'currency' => ['nullable', Rule::enum(Currency::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
@@ -34,6 +34,8 @@ class StoreInvoiceRequest extends FormRequest
             ],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
             'items.*.adjusted_unit_price' => ['nullable', 'numeric', 'min:0'],
+            // first|second لكل بند، إذا ما انبعت بياخد price_tier الفاتورة
+            'items.*.price_tier' => ['nullable', Rule::enum(PriceTier::class)],
         ], $this->paymentRules());
     }
 
@@ -59,6 +61,7 @@ class StoreInvoiceRequest extends FormRequest
                     productId: (int) $i['product_id'],
                     quantity: (int) $i['quantity'],
                     adjustedUnitPrice: isset($i['adjusted_unit_price']) ? (float) $i['adjusted_unit_price'] : null,
+                    priceTier: PriceTier::tryFrom((string) ($i['price_tier'] ?? '')),
                 ),
                 $this->validated('items')
             ),

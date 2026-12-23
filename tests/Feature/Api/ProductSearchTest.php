@@ -73,7 +73,7 @@ class ProductSearchTest extends ApiTestCase
         $this->assertEnvelope($response, true, 200);
         $this->assertCount(3, $response->json('data'));
         $response->assertJsonPath('data.0.price.tier', 'second');
-        $response->assertJsonPath('data.0.price.usd', 2);
+        $response->assertJsonPath('data.0.price.usd', 2.0);
         $this->assertArrayNotHasKey('pagination', $response->json('data'));
         $this->assertArrayNotHasKey('cost', $response->json('data.0.price'));
     }

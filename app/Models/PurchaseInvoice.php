@@ -23,7 +23,7 @@ class PurchaseInvoice extends Model
     protected $fillable = [
         'purchase_number', 'supplier_name', 'supplier_invoice_number', 'user_id',
         'exchange_rate', 'currency', 'total_usd', 'total_syp', 'items_count', 'total_quantity',
-        'status', 'purchased_at', 'notes', 'cancelled_by', 'cancelled_at',
+        'status', 'purchased_at', 'notes', 'cancelled_by', 'cancelled_at', 'cancel_reason',
     ];
 
     protected function casts(): array

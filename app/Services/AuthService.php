@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\ApiResponse;
 use App\Support\ErrorCode;
 use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\UserRepositoryInterface;
@@ -9,7 +10,6 @@ use App\DTOs\AuthenticatedUserData;
 use App\DTOs\LoginData;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class AuthService
 {
@@ -26,7 +26,7 @@ class AuthService
         }
 
         if (! $user->is_active) {
-            throw new AccessDeniedHttpException('هذا الحساب موقوف، راجع المدير.');
+            throw new BusinessException(ApiResponse::MSG_ACCOUNT_DISABLED, ErrorCode::ACCOUNT_DISABLED, 403);
         }
 
         return new AuthenticatedUserData(
