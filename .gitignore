@@ -26,3 +26,6 @@ Thumbs.db
 /backup-ai-returns-*
 install-ai-returns.ps1
 files.zip
+
+# ملفات الأسعار (الريبو علني)
+*.xlsx

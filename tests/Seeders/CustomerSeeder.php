@@ -1,6 +1,6 @@
 <?php
 
-namespace Database\Seeders;
+namespace Tests\Seeders;
 
 use App\Enums\PriceTier;
 use App\Models\Customer;

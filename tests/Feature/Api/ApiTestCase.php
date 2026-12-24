@@ -16,6 +16,8 @@ abstract class ApiTestCase extends TestCase
     /** بيانات تجريبية: المستخدمين، سعر الصرف، الفئات، الزباين، المنتجات، فواتير */
     protected bool $seed = true;
 
+    protected string $seeder = \Tests\Seeders\TestDatabaseSeeder::class;
+
     protected function superAdmin(): User
     {
         return User::where('email', 'superadmin@example.com')->firstOrFail();
