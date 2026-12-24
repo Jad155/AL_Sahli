@@ -16,6 +16,8 @@ final class ErrorCode
     public const DRAFT_NOT_FOUND = 'draft_not_found';          // 404
     public const INSUFFICIENT_STOCK = 'insufficient_stock';    // 422
     public const BELOW_COST = 'below_cost';                    // 422
+    public const BELOW_MIN_PRICE = 'below_min_price';          // 422 السعر أقل من أقصى خصم مسموح
+    public const PRICE_MISSING = 'price_missing';              // 422 المنتج ما إلو سعر بهالفئة (أول/ثاني)
     public const CUSTOMER_REQUIRED = 'customer_required';      // 422
     public const RETURN_WINDOW_CLOSED = 'return_window_closed'; // 422
     public const INVOICE_EDIT_FORBIDDEN = 'invoice_edit_forbidden'; // 403 تعديل فاتورة نهائية (للسوبر أدمن بس)
@@ -55,6 +57,8 @@ final class ErrorCode
     public const CANNOT_CHANGE_OWN_ACCOUNT = 'cannot_change_own_account';
     public const PURCHASE_ALREADY_CANCELLED = 'purchase_already_cancelled';
     public const TOO_MANY_IMAGES = 'too_many_images';
+    public const IMPORT_FILE_INVALID = 'import_file_invalid';  // ملف إكسل معطوب أو ناقصه أعمدة
+    public const IMPORT_HAS_ERRORS = 'import_has_errors';      // في أسطر غلط وما انحفظ شي
 
     // أخطاء HTTP عامة
     public const BAD_REQUEST = 'bad_request';                  // 400

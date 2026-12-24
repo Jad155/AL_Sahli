@@ -6,10 +6,10 @@ return [
 
     'allowed_methods' => ['*'],
 
-    // CORS_ALLOWED_ORIGINS=http://localhost:5173,https://dashboard.example.com (بلا / بالآخر)
+    // CORS_ALLOWED_ORIGINS=http://localhost:5173,https://dental-admin.pages.dev (بلا / بالآخر)
     'allowed_origins' => array_values(array_filter(array_map(
         fn (string $origin) => rtrim(trim($origin), '/'),
-        explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173')),
+        explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,https://dental-admin.pages.dev')),
     ))),
 
     'allowed_origins_patterns' => [],

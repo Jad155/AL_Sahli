@@ -15,6 +15,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
     private const SUGGESTION_COLUMNS = [
         'id', 'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'image_path',
         'cost_price_usd', 'first_price_usd', 'second_price_usd',
+        'price_currency', 'first_price_syp', 'second_price_syp', 'first_max_discount_percent', 'second_max_discount_percent',
         'stock_quantity', 'min_stock_alert', 'is_active', 'created_at',
     ];
 
@@ -160,6 +161,11 @@ class EloquentProductRepository implements ProductRepositoryInterface
         $product->update($attributes);
 
         return $product->refresh();
+    }
+
+    public function setCategory(array $ids, int $categoryId): void
+    {
+        Product::query()->whereIn('id', $ids)->update(['category_id' => $categoryId]);
     }
 
     public function delete(Product $product): void

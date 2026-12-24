@@ -5,15 +5,19 @@ namespace App\Http\Controllers\Api\V1;
 use App\Exceptions\BusinessException;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\BulkMoveProductsRequest;
 use App\Http\Requests\IdentifyProductRequest;
+use App\Http\Requests\ImportStockRequest;
 use App\Http\Requests\SaveProductRequest;
 use App\Http\Requests\SearchProductsRequest;
 use App\Http\Resources\ProductMatchResource;
 use App\Http\Resources\ProductResource;
 use App\Http\Resources\ProductSuggestionResource;
+use App\Models\Category;
 use App\Models\Product;
 use App\Services\ProductLookupService;
 use App\Services\ProductService;
+use App\Services\StockImportService;
 use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Support\ErrorCode;
@@ -84,6 +88,28 @@ class ProductController extends Controller
     public function update(SaveProductRequest $request, Product $product): JsonResponse
     {
         return ApiResponse::success(ProductResource::make($this->service->update($product, $request->toDto())), ApiResponse::MSG_UPDATED);
+    }
+
+    /** نقل منتجات كتير لفئة وحدة */
+    public function bulkUpdate(BulkMoveProductsRequest $request): JsonResponse
+    {
+        $category = Category::query()->findOrFail($request->validated('category_id'));
+        $ids = $request->productIds();
+        $this->service->moveToCategory($ids, $category->id);
+
+        return ApiResponse::success([
+            'updated_count' => count($ids),
+            'category' => ['id' => $category->id, 'name' => $category->name],
+        ], ApiResponse::MSG_UPDATED);
+    }
+
+    /** استيراد الكميات والتكلفة من إكسل. بدون dry_run=0 بيرجّع معاينة بس */
+    public function import(ImportStockRequest $request, StockImportService $importer): JsonResponse
+    {
+        $file = $request->file('file');
+        $result = $importer->import($file->getRealPath(), $file->getClientOriginalName(), $request->isDryRun(), $request->user()->id);
+
+        return ApiResponse::success($result, $result['dry_run'] ? 'معاينة بس، ما انحفظ شي.' : 'تم استيراد الكميات والتكلفة.');
     }
 
     public function destroy(Product $product): JsonResponse

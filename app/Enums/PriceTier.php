@@ -20,9 +20,9 @@ enum PriceTier: string
     }
 
     /** اسم عمود السعر بجدول المنتجات */
-    public function priceColumn(): string
+    public function priceColumn(Currency $currency = Currency::Usd): string
     {
-        return $this->value.'_price_usd';
+        return "{$this->value}_price_{$currency->value}";
     }
 
     /** @return list<string> */

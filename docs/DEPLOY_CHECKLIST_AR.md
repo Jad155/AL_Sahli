@@ -5,6 +5,7 @@
 - [ ] الكود الجديد مرفوع على `main`، و Railway مربوط بنفس الـ branch (Settings ثم Source).
 - [ ] المتغيرات الجديدة محطوطة بـ Railway (Variables)، القائمة بـ `.env.example`:
   `CORS_ALLOWED_ORIGINS`، `DRAFT_TTL_MINUTES`، `IMAGES_DISK` + `AWS_*`، `BACKUP_*`.
+- [ ] **صور المنتجات ما بتضيع مع الرفع**: يا إما Volume على خدمة الـ API بمسار `/var/www/html/storage/app/public` (و `IMAGES_DISK` فاضي أو `public`)، يا إما `IMAGES_DISK=s3` مع `AWS_*` (متل Cloudflare R2). بدون وحدة منهم كل رفع بيمسح الصور.
 - [ ] `RUN_SEED` مو `true` (وإلا بترجع كلمات سر المستخدمين الأساسيين للافتراضية).
 - [ ] خدمة الـ API ما بتنام (App Sleeping مطفي)، وعددها 1 (الـ scheduler بيشتغل جوّاها).
 - [ ] نسخة احتياطية عن القاعدة الحالية (من صفحة MySQL بـ Railway بأول مرة، وبعدها `php artisan backup:database`).
@@ -29,6 +30,7 @@ php artisan schedule:work   # بالخلفية: المسودات المنتهي�
 BASE=https://YOUR-APP.up.railway.app/api/v1
 curl -s -o /dev/null -w "%{http_code}\n" -H "Accept: application/json" $BASE/purchases
 curl -s -o /dev/null -w "%{http_code}\n" -H "Accept: application/json" $BASE/reports/debt-aging
+curl -s -o /dev/null -w "%{http_code}\n" -H "Accept: application/json" $BASE/reports/daily-sales
 curl -s -o /dev/null -w "%{http_code}\n" -H "Accept: application/json" -X PATCH $BASE/invoices/1/payment-status
 ```
 

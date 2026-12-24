@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Models\Category;
 use App\Models\User;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Hash;
 
 /** بنود 2 (CORS)، 6 (أسماء الأسعار)، 7 (إخفاء التكلفة)، 11 و17 (الحسابات)، 19 (تعديل حقل واحد) */
@@ -36,7 +37,14 @@ class AccessRulesTest extends ApiTestCase
     {
         $this->assertFileExists(config_path('cors.php'));
         $this->assertSame(['api/*'], config('cors.paths'));
-        $this->assertSame(['http://localhost:5173'], config('cors.allowed_origins'));
+
+        // القيمة من البيئة، مهما كان مكتوب بملف .env تبع الجهاز
+        $env = Env::getRepository();
+        $env->clear('CORS_ALLOWED_ORIGINS');
+        $env->set('CORS_ALLOWED_ORIGINS', 'http://localhost:5173, https://dashboard.example.com/');
+        $this->assertSame(['http://localhost:5173', 'https://dashboard.example.com'], (require config_path('cors.php'))['allowed_origins']);
+        $env->clear('CORS_ALLOWED_ORIGINS');
+
         $this->assertFalse(config('cors.supports_credentials'));
     }
 
@@ -192,7 +200,7 @@ class AccessRulesTest extends ApiTestCase
         $this->assertSame($before, $product->fresh()->only(array_keys($before)));
 
         $this->patchJson("/api/v1/products/{$product->id}", ['first_price' => 665, 'price_currency' => 'syp'])
-            ->assertOk()->assertJsonPath('data.prices.first.syp', 670)->assertJsonPath('data.prices.second.usd', 8.0);
+            ->assertOk()->assertJsonPath('data.prices.first.syp', 665)->assertJsonPath('data.prices.second.usd', 8.0);
 
         $worker = $this->worker();
         $this->actingAsUser($this->superAdmin())->patchJson("/api/v1/users/{$worker->id}", ['is_active' => false])

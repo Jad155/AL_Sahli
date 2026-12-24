@@ -4,28 +4,33 @@ namespace App\Http\Requests;
 
 use App\DTOs\ProductData;
 use App\Enums\Currency;
-use App\Services\CurrencyConverter;
+use App\Enums\PriceTier;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
  * الأسعار: cost_price (يلي جايبو فيه، بيشوفو السوبر أدمن بس) + first_price (السعر الأول) + second_price (السعر الثاني)
- * price_currency = usd (افتراضي) أو syp: إذا بعتت بالليرة بتتحول للدولار بسعر الصرف الحالي.
+ * price_currency = usd أو syp: العملة يلي المنتج مسعّر فيها. usd: الليرة بتتحرك مع سعر الصرف. syp: الليرة ثابتة متل ما انكتبت.
+ * إذا ما انبعت: منتج جديد = usd، والتعديل = عملة المنتج الحالية. cost_currency للتكلفة لحالها (الافتراضي = price_currency).
+ * السعر أو التكلفة null أو 0 = ناقص (ما بينباع فيه / ما بيدخل بالهامش).
  */
 class SaveProductRequest extends FormRequest
 {
-    private const PRICES = ['cost_price', 'first_price', 'second_price'];
+    private const LIMITS = ['first_max_discount_percent', 'second_max_discount_percent'];
 
+    /** أقصى خصم بيحدده السوبر أدمن بس */
     public function authorize(): bool
     {
-        return true;
+        return ! $this->hasAny(self::LIMITS) || $this->user()->role->canManageCatalog();
     }
 
     public function rules(): array
     {
         $product = $this->route('product');
         $requiredOnUpdate = $product ? 'required' : 'nullable';
-        $price = ['required', 'numeric', 'min:0', 'max:9999999999'];
+        // بالتعديل ممكن السعر يكون null (منتج ناقص سعره)، بس PUT لازم يبعت الحقل
+        $price = [$product ? 'present' : 'required', 'nullable', 'numeric', 'min:0', 'max:9999999999'];
+        $limit = ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'];
 
         $rules = [
             'name' => ['required', 'string', 'max:255'],
@@ -39,6 +44,9 @@ class SaveProductRequest extends FormRequest
             'images' => ['nullable', 'array'],
             'images.*' => ['image', 'max:4096'],
             'price_currency' => ['nullable', Rule::enum(Currency::class)],
+            'cost_currency' => ['nullable', Rule::enum(Currency::class)],
+            'first_max_discount_percent' => $limit,
+            'second_max_discount_percent' => $limit,
             // بالتعديل: إذا ما انبعتت بتضل متل ما هي (الأدمن ما بيشوف التكلفة أصلاً)
             'cost_price' => $product ? ['sometimes', ...$price] : $price,
             'first_price' => $price,
@@ -62,6 +70,8 @@ class SaveProductRequest extends FormRequest
             'cost_price.required' => 'السعر يلي جبت فيه المنتج مطلوب.',
             'first_price.required' => 'السعر الأول مطلوب.',
             'second_price.required' => 'السعر الثاني مطلوب.',
+            'first_price.present' => 'السعر الأول مطلوب.',
+            'second_price.present' => 'السعر الثاني مطلوب.',
             'image.image' => 'الملف المرفوع يجب أن يكون صورة.',
             'images.*.image' => 'الملف المرفوع يجب أن يكون صورة.',
             'images.*.max' => 'حجم الصورة يجب ألا يتجاوز 4 ميغابايت.',
@@ -76,7 +86,6 @@ class SaveProductRequest extends FormRequest
             return null;
         }
 
-        $columns = ['cost_price' => 'cost_price_usd', 'first_price' => 'first_price_usd', 'second_price' => 'second_price_usd'];
         $sent = array_keys($this->validated());
 
         // PUT بيعدّل كل الحقول، ما عدا التكلفة إذا ما انبعتت
@@ -84,14 +93,18 @@ class SaveProductRequest extends FormRequest
             $sent = array_merge($sent, ['category_id', 'product_code', 'manufacturer', 'barcode', 'description']);
         }
 
-        return array_values(array_unique(array_map(fn (string $field) => $columns[$field] ?? $field, $sent)));
+        return array_values(array_unique($sent));
     }
 
     public function toDto(): ProductData
     {
-        $currency = Currency::from($this->validated('price_currency') ?? 'usd');
-        $converter = app(CurrencyConverter::class);
-        $usd = fn (string $field) => $converter->toUsd((float) $this->validated($field), $currency);
+        $number = fn (string $field) => $this->validated($field) === null ? null : (float) $this->validated($field);
+        $prices = [];
+        foreach (PriceTier::values() as $tier) {
+            if (array_key_exists("{$tier}_price", $this->validated())) {
+                $prices[$tier] = $number("{$tier}_price");
+            }
+        }
 
         return new ProductData(
             name: (string) $this->validated('name'),
@@ -100,11 +113,14 @@ class SaveProductRequest extends FormRequest
             manufacturer: $this->validated('manufacturer'),
             barcode: $this->validated('barcode'),
             description: $this->validated('description'),
-            costPriceUsd: $usd('cost_price'),
-            firstPriceUsd: $usd('first_price'),
-            secondPriceUsd: $usd('second_price'),
+            costPrice: $number('cost_price'),
+            prices: $prices,
             minStockAlert: (int) ($this->validated('min_stock_alert') ?? 0),
             isActive: $this->boolean('is_active', true),
+            priceCurrency: Currency::tryFrom((string) $this->validated('price_currency')),
+            costCurrency: Currency::tryFrom((string) $this->validated('cost_currency')),
+            firstMaxDiscountPercent: $number('first_max_discount_percent'),
+            secondMaxDiscountPercent: $number('second_max_discount_percent'),
             initialStock: (int) ($this->validated('initial_stock') ?? 0),
             image: $this->file('image'),
             images: array_values($this->file('images') ?? []),

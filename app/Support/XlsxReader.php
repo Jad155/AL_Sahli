@@ -9,8 +9,11 @@ use ZipArchive;
 /** قراءة ورقة من ملف Excel (.xlsx) كأسطر [اسم العمود => القيمة]. السطر الأول أسماء الأعمدة. */
 final class XlsxReader
 {
-    /** @return array<int, array<string, ?string>> المفتاح = رقم السطر بالإكسل */
-    public static function rows(string $path, string $sheet): array
+    /**
+     * @param  string|null  $sheet  null = أول ورقة
+     * @return array<int, array<string, ?string>> المفتاح = رقم السطر بالإكسل
+     */
+    public static function rows(string $path, ?string $sheet = null): array
     {
         if (! class_exists(ZipArchive::class)) {
             throw new RuntimeException('إضافة zip مو مفعّلة بـ PHP: افتح php.ini وشيل الفاصلة المنقوطة من قدام extension=zip');
@@ -80,10 +83,10 @@ final class XlsxReader
         return implode('', array_map('strval', [...self::nodes($node, 't'), ...self::nodes($node, 'r/m:t')]));
     }
 
-    private static function sheetPath(ZipArchive $zip, string $name): string
+    private static function sheetPath(ZipArchive $zip, ?string $name): string
     {
         foreach (self::nodes(self::xml($zip, 'xl/workbook.xml'), 'sheets/m:sheet') as $sheet) {
-            if ((string) $sheet['name'] !== $name) {
+            if ($name !== null && (string) $sheet['name'] !== $name) {
                 continue;
             }
 

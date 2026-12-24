@@ -15,6 +15,7 @@ use App\DTOs\PaymentPlanData;
 use App\DTOs\StartInvoiceData;
 use App\DTOs\StockChangeData;
 use App\DTOs\UpdateInvoiceItemData;
+use App\Enums\Currency;
 use App\Enums\InvoiceAuditAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMode;
@@ -22,6 +23,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\PriceTier;
 use App\Enums\StockMovementType;
 use App\Enums\StockSource;
+use App\Enums\UserRole;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
@@ -142,18 +144,22 @@ class InvoiceService
             );
 
             $rate = (float) $invoice->exchange_rate;
+            $existing = $this->invoices->findItemByProduct($invoice, $product->id);
+            $tier = $data->priceTier ?? $existing?->price_tier ?? $invoice->price_tier;
+            $listPrice = $existing !== null && $tier === $existing->price_tier
+                ? LinePrice::ofLine($existing)
+                : LinePrice::fromProduct($product, $tier, $rate);
             $adjusted = $data->adjustedUnitPrice === null
                 ? null
-                : LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate);
+                : LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate, $product);
 
             if ($adjusted !== null) {
                 $this->assertNotBelowCost(
                     $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, $rate),
-                    (float) $product->cost_price_usd, $data->actorId, 'adjusted_unit_price'
+                    $product->cost_price_usd, $data->actorId, 'adjusted_unit_price'
                 );
+                $this->assertNotBelowMinPrice($adjusted, $listPrice, $product, $tier, $data->actorId, $data->currency);
             }
-
-            $existing = $this->invoices->findItemByProduct($invoice, $product->id);
 
             if ($existing !== null) {
                 $changes = ['quantity' => $existing->quantity + $data->quantity];
@@ -165,15 +171,12 @@ class InvoiceService
 
                 $this->invoices->updateItem($existing, array_merge($changes, $adjusted?->adjusted() ?? []));
             } else {
-                $tier = $data->priceTier ?? $invoice->price_tier;
-                $listPrice = LinePrice::fromProduct($product, $tier, $rate);
-
                 $this->invoices->createItem($invoice, [
                     'product_id' => $product->id,
                     'product_name' => $product->name,
                     'quantity' => $data->quantity,
                     'price_tier' => $tier,
-                    'cost_price_usd' => (float) $product->cost_price_usd,
+                    'cost_price_usd' => $product->cost_price_usd, // null = التكلفة مو معروفة
                 ] + $listPrice->real() + ($adjusted ?? $listPrice)->adjusted());
             }
 
@@ -212,10 +215,15 @@ class InvoiceService
                 $rate = (float) $invoice->exchange_rate;
                 $this->assertNotBelowCost(
                     $this->converter->toUsd($data->adjustedUnitPrice, $data->currency, $rate),
-                    (float) $item->cost_price_usd, $data->actorId, 'adjusted_unit_price'
+                    $item->cost_price_usd, $data->actorId, 'adjusted_unit_price'
                 );
 
-                $changes = array_merge($changes, LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate)->adjusted());
+                $tier = $changes['price_tier'] ?? $item->price_tier;
+                $adjusted = LinePrice::typed($data->adjustedUnitPrice, $data->currency, $rate, $item->product);
+                $listPrice = isset($changes['price_tier']) ? LinePrice::fromProduct($item->product, $tier, $rate) : LinePrice::ofLine($item);
+                $this->assertNotBelowMinPrice($adjusted, $listPrice, $item->product, $tier, $data->actorId, $data->currency);
+
+                $changes = array_merge($changes, $adjusted->adjusted());
             }
 
             if ($changes !== []) {
@@ -278,7 +286,7 @@ class InvoiceService
             $this->invoices->update($invoice, $changes + ($tier !== null ? ['price_tier' => $tier] : []));
             $this->auditEdit($invoice, $data->actorId, $data->reason);
 
-            return $tier !== null ? $this->applyTierToAllItems($invoice, $tier) : $this->invoices->loadDetails($invoice);
+            return $tier !== null ? $this->applyTierToAllItems($invoice, $tier, $data->actorId) : $this->invoices->loadDetails($invoice);
         });
     }
 
@@ -322,7 +330,7 @@ class InvoiceService
     {
         return $this->db->transaction(function () use ($invoice, $data, $actor) {
             $invoice = $this->lockEditable($invoice);
-            $invoice->load('items');
+            $invoice->load('items.product');
             $rate = (float) $invoice->exchange_rate;
 
             foreach ($data->prices as $itemId => $price) {
@@ -337,9 +345,14 @@ class InvoiceService
 
                 $priceUsd = $this->converter->toUsd($price, $data->currency, $rate);
                 $field = 'items.'.array_search($itemId, array_keys($data->prices), true).'.adjusted_unit_price';
-                $this->assertNotBelowCost($priceUsd, (float) $item->cost_price_usd, $actor, $field);
+                $this->assertNotBelowCost($priceUsd, $item->cost_price_usd, $actor, $field);
 
-                $this->invoices->updateItem($item, LinePrice::typed($price, $data->currency, $rate)->adjusted());
+                $adjusted = LinePrice::typed($price, $data->currency, $rate, $item->product);
+                $this->assertNotBelowMinPrice(
+                    $adjusted, LinePrice::ofLine($item), $item->product, $item->price_tier, $actor, $data->currency, $field
+                );
+
+                $this->invoices->updateItem($item, $adjusted->adjusted());
             }
 
             $this->auditEdit($invoice, $actor->id, $data->reason);
@@ -600,13 +613,17 @@ class InvoiceService
     }
 
     /** فئة سعر وحدة لكل سطور المسودة (السطر يلي سعره معدّل بالإيد بيضل سعره متل ما هو) */
-    private function applyTierToAllItems(Invoice $invoice, PriceTier $tier): Invoice
+    private function applyTierToAllItems(Invoice $invoice, PriceTier $tier, int $actorId): Invoice
     {
         foreach ($invoice->load('items.product')->items as $item) {
             $price = LinePrice::fromProduct($item->product, $tier, (float) $invoice->exchange_rate);
+            $onListPrice = LinePrice::isListPrice($item);
 
-            $this->invoices->updateItem($item, ['price_tier' => $tier] + $price->real()
-                + (LinePrice::isListPrice($item) ? $price->adjusted() : []));
+            if (! $onListPrice) {
+                $this->assertNotBelowMinPrice(LinePrice::ofLine($item, adjusted: true), $price, $item->product, $tier, $actorId, field: 'price_tier');
+            }
+
+            $this->invoices->updateItem($item, ['price_tier' => $tier] + $price->real() + ($onListPrice ? $price->adjusted() : []));
         }
 
         return $this->recalculate($invoice);
@@ -614,23 +631,50 @@ class InvoiceService
 
     /**
      * سعر البيع أقل من سعر التكلفة: مسموح للسوبر أدمن بس.
-     * الرسالة بدون أي رقم (ما منكشف التكلفة للوركر).
+     * الرسالة بدون أي رقم (ما منكشف التكلفة للوركر). التكلفة null = مو معروفة، فما في شي نقارن فيه.
      */
-    private function assertNotBelowCost(float $priceUsd, float $costUsd, User|int $actor, string $field): void
+    private function assertNotBelowCost(float $priceUsd, float|string|null $costUsd, User|int $actor, string $field): void
     {
-        if ($priceUsd >= $costUsd - 0.00005) {
-            return;
-        }
-
-        $user = $actor instanceof User ? $actor : User::query()->find($actor);
-
-        if ($user?->role->canSellBelowCost()) {
+        if ($costUsd === null || $priceUsd >= (float) $costUsd - 0.00005 || $this->roleOf($actor)?->canSellBelowCost()) {
             return;
         }
 
         $message = 'السعر أقل من سعر التكلفة، وما عندك صلاحية تبيع بأقل من التكلفة.';
 
         throw new BusinessException($message, ErrorCode::BELOW_COST, 422, [$field => [$message]]);
+    }
+
+    /**
+     * السعر أقل من سعر القائمة بعد أقصى خصم مسموح للمنتج: للسوبر أدمن بس.
+     * المقارنة بالعملة يلي انكتب فيها السعر (بدون عملة: لازم يكون أقل بالعملتين).
+     */
+    private function assertNotBelowMinPrice(
+        LinePrice $price,
+        LinePrice $listPrice,
+        Product $product,
+        PriceTier $tier,
+        User|int $actor,
+        ?Currency $currency = null,
+        string $field = 'adjusted_unit_price',
+    ): void {
+        $lowest = $listPrice->lowest($product, $tier);
+        $allowed = $lowest === null || array_filter(
+            $currency === null ? Currency::cases() : [$currency],
+            fn (Currency $c) => $price->in($c) >= $lowest->in($c),
+        ) !== [];
+
+        if ($allowed || $this->roleOf($actor)?->canSellBelowMinPrice()) {
+            return;
+        }
+
+        throw BusinessException::rule(ErrorCode::BELOW_MIN_PRICE, $field, sprintf(
+            'أقل سعر مسموح للمنتج «%s» هو %s$ (%s ل.س).', $product->name, $lowest->usd, $lowest->syp
+        ));
+    }
+
+    private function roleOf(User|int $actor): ?UserRole
+    {
+        return ($actor instanceof User ? $actor : User::query()->find($actor))?->role;
     }
 
     private function assertSellable(Product $product): void

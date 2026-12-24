@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Currency;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\ExchangeRate;
@@ -13,9 +14,9 @@ use App\Services\DemoDataCleaner;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Laravel\Sanctum\Sanctum;
+use Tests\Concerns\MakesXlsx;
 use Tests\Seeders\TestDatabaseSeeder;
 use Tests\TestCase;
-use ZipArchive;
 
 /** استيراد منتجات الأمين (products:import) ومسح بيانات السيدر القديم (demo:clear) */
 class RealProductsTest extends TestCase
@@ -25,7 +26,7 @@ class RealProductsTest extends TestCase
         'first_price_usd', 'second_price_usd', 'first_price_syp', 'second_price_syp', 'unit',
     ];
 
-    private array $files = [];
+    use MakesXlsx;
 
     protected function setUp(): void
     {
@@ -33,12 +34,6 @@ class RealProductsTest extends TestCase
         // قاعدة فاضية: باقي الاختبارات بتشتغل على البيانات التجريبية
         $this->artisan('migrate:fresh');
         RefreshDatabaseState::$migrated = false;
-    }
-
-    protected function tearDown(): void
-    {
-        array_map('unlink', $this->files);
-        parent::tearDown();
     }
 
     public function test_the_project_seeder_adds_no_products_customers_or_invoices(): void
@@ -72,7 +67,8 @@ class RealProductsTest extends TestCase
         $this->assertStringContainsString('فايبر', $post->search_text);
 
         $serum = Product::where('product_code', '20096')->firstOrFail();
-        $this->assertSame(['1.0625', '1.2500'], [$serum->first_price_usd, $serum->second_price_usd]);
+        $this->assertSame([Currency::Syp, '170.00', '200.00', null], [$serum->price_currency, $serum->first_price_syp, $serum->second_price_syp, $serum->first_price_usd]);
+        $this->assertNull($serum->cost_price_usd);
 
         // سعره الأول مو بالملف: موقوف حتى ما ينباع بصفر
         $this->assertFalse(Product::where('product_code', '10234')->firstOrFail()->is_active);
@@ -101,6 +97,26 @@ class RealProductsTest extends TestCase
         ]);
         $this->assertTrue(Product::where('product_code', '10234')->firstOrFail()->is_active);
         $this->assertSoftDeleted('products', ['product_code' => '10002']);
+    }
+
+    public function test_syp_only_fixes_syp_products_and_leaves_the_rest(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $usd = ['10001', 'اكسيد زنك', null, 'dental', 'أسنان عام', 'USD', 1.04, 2, null, null, null];
+        $syp = ['20096', 'سيروم ليتر', null, 'human', 'بشري عام', 'SYP', null, null, 8.4, 127, null];
+        $file = $this->xlsx([$usd, $syp]);
+        $this->artisan('products:import', ['file' => $file])->assertSuccessful();
+        // متل ما انحفظوا بالنسخة القديمة: تحوّلوا لدولار
+        Product::where('product_code', '20096')->firstOrFail()->update([
+            'price_currency' => 'usd', 'first_price_usd' => 0.056, 'second_price_usd' => 0.8467, 'first_price_syp' => null, 'second_price_syp' => null,
+        ]);
+        Product::where('product_code', '10001')->firstOrFail()->update(['first_price_usd' => 9]);
+
+        $this->artisan('products:import', ['file' => $file, '--syp-only' => true])->assertSuccessful();
+
+        $fixed = Product::where('product_code', '20096')->firstOrFail();
+        $this->assertSame([Currency::Syp, '8.40', '127.00', null], [$fixed->price_currency, $fixed->first_price_syp, $fixed->second_price_syp, $fixed->first_price_usd]);
+        $this->assertSame('9.0000', Product::where('product_code', '10001')->value('first_price_usd'));
     }
 
     public function test_a_bad_file_or_a_dry_run_saves_nothing(): void
@@ -160,30 +176,6 @@ class RealProductsTest extends TestCase
 
     private function xlsx(array $rows): string
     {
-        $data = '';
-        foreach ([self::HEADER, ...$rows] as $r => $row) {
-            $cells = '';
-            foreach ($row as $c => $value) {
-                $ref = chr(65 + $c).($r + 1);
-                $cells .= match (true) {
-                    $value === null => "<c r=\"{$ref}\" t=\"inlineStr\"></c>", // هيك بيجي بملف الأمين
-                    is_string($value) => "<c r=\"{$ref}\" t=\"inlineStr\"><is><t>{$value}</t></is></c>",
-                    default => "<c r=\"{$ref}\"><v>{$value}</v></c>",
-                };
-            }
-            $data .= '<row r="'.($r + 1)."\">{$cells}</row>";
-        }
-
-        $this->files[] = $path = tempnam(sys_get_temp_dir(), 'xlsx');
-        $main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-        $rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-        $zip = new ZipArchive;
-        $zip->open($path, ZipArchive::OVERWRITE);
-        $zip->addFromString('xl/workbook.xml', "<workbook xmlns=\"{$main}\" xmlns:r=\"{$rel}\"><sheets><sheet name=\"products\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
-        $zip->addFromString('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>');
-        $zip->addFromString('xl/worksheets/sheet1.xml', "<worksheet xmlns=\"{$main}\"><sheetData>{$data}</sheetData></worksheet>");
-        $zip->close();
-
-        return $path;
+        return $this->makeXlsx([self::HEADER, ...$rows]);
     }
 }

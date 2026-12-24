@@ -6,13 +6,13 @@ use App\Enums\PriceTier;
 use App\Models\ProductImage;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
-use App\Support\MoneyRounding;
-use App\Support\UsdAmount;
+use App\Support\LinePrice;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * الأسعار بالدولار (بدون تقريب) وبالليرة (مقرّبة).
+ * الأسعار بالدولار وبالليرة. price_currency = العملة يلي المنتج مسعّر فيها، والتانية محسوبة من سعر الصرف الحالي.
+ * السعر الناقص بيطلع صفر واسمه بـ missing_prices.
  * ?price_tier=first|second بيضيف "price" = سعر هالفئة.
  *
  * @mixin \App\Models\Product
@@ -22,16 +22,18 @@ class ProductResource extends JsonResource
     public function toArray(Request $request): array
     {
         $rate = app(CurrencyConverter::class)->rate();
-        $price = fn ($usd) => ['usd' => UsdAmount::of($usd), 'syp' => MoneyRounding::unitSyp($usd, $rate)];
         $tier = PriceTier::tryFrom((string) $request->query('price_tier'));
 
-        $prices = ['cost' => $this->when(
-            (bool) $request->user()?->role->canViewCostPrice(),
-            fn () => $price($this->cost_price_usd)
-        )];
+        $viewsCost = (bool) $request->user()?->role->canViewCostPrice();
+
+        $prices = ['cost' => $this->when($viewsCost, fn () => LinePrice::json(LinePrice::fromUsd((float) $this->cost_price_usd, $rate)))];
+        $minPrices = [];
 
         foreach (PriceTier::cases() as $case) {
-            $prices[$case->value] = $price($this->priceFor($case));
+            $price = LinePrice::listPrice($this->resource, $case, $rate);
+            $lowest = $price?->lowest($this->resource, $case);
+            $prices[$case->value] = LinePrice::json($price);
+            $minPrices[$case->value] = $lowest === null ? null : LinePrice::json($lowest);
         }
 
         return [
@@ -60,11 +62,17 @@ class ProductResource extends JsonResource
                     'name' => $this->category->parent->name,
                 ] : null,
             ] : null),
+            'price_currency' => $this->price_currency->value,
             'prices' => $prices,
+            'missing_prices' => $this->missingPrices(), // ما بينباع بهالأسعار (price_missing)
+            'cost_missing' => $this->when($viewsCost, fn () => $this->cost_price_usd === null),
+            'first_max_discount_percent' => $this->maxDiscountPercent(PriceTier::First),
+            'second_max_discount_percent' => $this->maxDiscountPercent(PriceTier::Second),
+            'min_prices' => $minPrices, // أقل سعر بيع للأدمن والوركر، null = بلا حد
             'price' => $this->when($tier !== null, fn () => [
                 'tier' => $tier->value,
                 'tier_label' => $tier->label(),
-            ] + $price($this->priceFor($tier))),
+            ] + $prices[$tier->value]),
             'stock_quantity' => $this->stock_quantity,
             'min_stock_alert' => $this->min_stock_alert,
             'is_low_stock' => $this->isLowStock(),

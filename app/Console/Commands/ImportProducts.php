@@ -11,6 +11,7 @@ class ImportProducts extends Command
 {
     protected $signature = 'products:import
         {file : مسار ملف Excel تبع الأمين}
+        {--syp-only : بس المنتجات المسعّرة بالليرة، والباقي ما بينلمس}
         {--dry-run : جرّب واعرض النتيجة بدون حفظ}';
 
     protected $description = 'إضافة وتحديث المنتجات الحقيقية من ملف الأمين (.xlsx)';
@@ -21,7 +22,7 @@ class ImportProducts extends Command
         $this->line('القاعدة: '.DB::connection()->getDatabaseName().' على '.DB::connection()->getConfig('host'));
 
         try {
-            $result = $products->import($this->argument('file'), $dryRun);
+            $result = $products->import($this->argument('file'), $dryRun, (bool) $this->option('syp-only'));
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
 
@@ -33,7 +34,7 @@ class ImportProducts extends Command
         ]);
 
         if ($result['syp'] > 0) {
-            $this->line("{$result['syp']} منتج مسعّر بالليرة تحوّل للدولار على سعر الصرف {$result['rate']}.");
+            $this->line("{$result['syp']} منتج مسعّر بالليرة انحفظ سعرهم بالليرة متل الملف (سعر الصرف الحالي {$result['rate']}).");
         }
 
         if ($result['inactive'] !== []) {

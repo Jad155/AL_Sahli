@@ -58,6 +58,8 @@ interface ProductRepositoryInterface
 
     public function update(Product $product, array $attributes): Product;
 
+    public function setCategory(array $ids, int $categoryId): void;
+
     public function delete(Product $product): void;
 
     public function changeStock(Product $product, int $delta): Product;

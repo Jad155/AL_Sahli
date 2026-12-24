@@ -22,6 +22,7 @@ class ProductService
         private readonly StockService $stock,
         private readonly ImageUploader $uploader,
         private readonly ProductImageService $images,
+        private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
     ) {}
 
@@ -57,7 +58,7 @@ class ProductService
         $this->images->ensureFits(0, count($data->images) + ($data->image ? 1 : 0));
 
         return $this->withUploads($data, function (?string $primary, array $added) use ($data, $userId) {
-            $product = $this->products->create($data->toAttributes() + ['stock_quantity' => 0]);
+            $product = $this->products->create($data->toAttributes($this->converter->rate()) + ['stock_quantity' => 0]);
             $this->images->attach($product, $primary, $added);
 
             if ($data->initialStock > 0) {
@@ -81,7 +82,8 @@ class ProductService
         $this->images->ensureFits($product->images()->count(), count($data->images) + $newPrimary);
 
         return $this->withUploads($data, function (?string $primary, array $added) use ($data, $product) {
-            $product = $this->products->update($this->products->findForUpdate($product->id), $data->toAttributes());
+            $product = $this->products->findForUpdate($product->id);
+            $product = $this->products->update($product, $data->toAttributes($this->converter->rate(), $product));
 
             return [$product, $this->images->attach($product, $primary, $added)];
         });
@@ -115,6 +117,12 @@ class ProductService
         $this->uploader->delete($replaced);
 
         return $this->show($product->refresh());
+    }
+
+    /** @param  list<int>  $ids  موجودين كلهم (BulkMoveProductsRequest) */
+    public function moveToCategory(array $ids, int $categoryId): void
+    {
+        $this->products->setCategory($ids, $categoryId);
     }
 
     public function delete(Product $product): void

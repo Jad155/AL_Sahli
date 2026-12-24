@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\StockMovementType;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -11,14 +12,19 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\Product;
 use App\Models\PurchaseInvoiceItem;
+use App\Models\StockMovement;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use RuntimeException;
 
 /**
  * مسح البيانات يلي نزّلها السيدر القديم بس: فواتيره (ملاحظتها [تجريبي]) ومنتجاته وزباينه.
  * أي فاتورة عملها مستخدم بتضل متل ما هي، والمنتج أو الزبون يلي مستعمل فيها:
  * المنتج بيتأرشف (بيختفي من القوائم والفاتورة القديمة بتضل مقروءة)، والزبون بيضل.
+ *
+ * cleanChosen: نفس الشي لبيانات تجربة اختارها المستخدم بأرقامها (testdata:clear)، وبترجّع كمياتها للمخزون.
  */
 class DemoDataCleaner
 {
@@ -47,10 +53,69 @@ class DemoDataCleaner
      */
     public function clean(bool $dryRun = false): array
     {
+        return $this->run($dryRun, fn () => $this->deleteInvoices($this->withReplacements($this->markedInvoiceIds()))
+            + $this->removeProducts($this->demoProducts())
+            + $this->removeCustomers(Customer::withTrashed()->whereIn('phone', self::CUSTOMER_PHONES)->get()));
+    }
+
+    /**
+     * @param  array{invoices: list<int>, customers: list<int>, products: list<int>}  $ids
+     * @return array نفس نتيجة clean + invoice_numbers و stock_restored
+     */
+    public function cleanChosen(array $ids, bool $dryRun = false): array
+    {
+        foreach (['invoices' => Invoice::class, 'customers' => Customer::class, 'products' => Product::class] as $key => $model) {
+            $unknown = array_diff($ids[$key], $model::withTrashed()->whereIn('id', $ids[$key])->pluck('id')->all());
+            if ($unknown !== []) {
+                throw new RuntimeException("أرقام مو موجودة بـ {$key}: ".implode('، ', $unknown));
+            }
+        }
+
+        return $this->run($dryRun, function () use ($ids) {
+            $invoices = $this->withReplacements(collect($ids['invoices']));
+            $numbers = Invoice::withTrashed()->whereIn('id', $invoices)->orderBy('id')->pluck('invoice_number')->all();
+
+            return ['invoice_numbers' => $numbers, 'stock_restored' => $this->restoreStock($invoices)]
+                + $this->deleteInvoices($invoices)
+                + $this->removeProducts(Product::withTrashed()->whereIn('id', $ids['products'])->get())
+                + $this->removeCustomers(Customer::withTrashed()->whereIn('id', $ids['customers'])->get());
+        });
+    }
+
+    /**
+     * بيلغي أثر حركات هالفواتير عالمخزون وبيمسحها من السجل.
+     * الحركات يلي قبل آخر استيراد كميات (import) ما بتأثر: الاستيراد حط الكمية المعدودة فعلاً.
+     *
+     * @return array<string, int> [اسم المنتج => الكمية يلي رجعت]
+     */
+    private function restoreStock(Collection $invoiceIds): array
+    {
+        $movements = StockMovement::query()->whereIn('invoice_id', $invoiceIds)->get();
+        $lastImports = StockMovement::query()->where('type', StockMovementType::Import)
+            ->whereIn('product_id', $movements->pluck('product_id'))->groupBy('product_id')
+            ->selectRaw('product_id, MAX(id) AS last_id')->pluck('last_id', 'product_id');
+        $restored = [];
+
+        foreach ($movements->groupBy('product_id') as $productId => $rows) {
+            $quantity = -(int) $rows->filter(fn (StockMovement $m) => $m->id > ($lastImports[$productId] ?? 0))->sum('quantity');
+            if ($quantity !== 0) {
+                $product = Product::withTrashed()->lockForUpdate()->findOrFail($productId);
+                $product->increment('stock_quantity', $quantity);
+                $restored[$product->name] = $quantity;
+            }
+        }
+
+        StockMovement::query()->whereIn('id', $movements->modelKeys())->delete();
+
+        return $restored;
+    }
+
+    private function run(bool $dryRun, callable $work): array
+    {
         $this->db->beginTransaction();
 
         try {
-            $result = $this->deleteInvoices() + $this->removeProducts() + $this->removeCustomers();
+            $result = $work();
             $dryRun ? $this->db->rollBack() : $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -61,9 +126,8 @@ class DemoDataCleaner
         return $result;
     }
 
-    private function deleteInvoices(): array
+    private function deleteInvoices(Collection $ids): array
     {
-        $ids = $this->demoInvoiceIds();
         $returns = InvoiceReturn::query()->whereIn('invoice_id', $ids)->get();
         $paymentIds = PaymentAllocation::query()->whereIn('invoice_id', $ids)->pluck('payment_id')
             ->merge($returns->pluck('credit_payment_id'))
@@ -79,11 +143,14 @@ class DemoDataCleaner
         return ['invoices' => $ids->count(), 'payments' => $payments];
     }
 
-    /** الفواتير المعلّمة + كل الفواتير البديلة المربوطة فيها (تسديد دين أو مرتجع) */
-    private function demoInvoiceIds(): Collection
+    private function markedInvoiceIds(): Collection
     {
-        $ids = Invoice::withTrashed()->where('notes', 'like', '%'.self::INVOICE_MARK.'%')->pluck('id');
+        return Invoice::withTrashed()->where('notes', 'like', '%'.self::INVOICE_MARK.'%')->pluck('id');
+    }
 
+    /** الفواتير + كل الفواتير البديلة المربوطة فيها (تسديد دين أو مرتجع) */
+    private function withReplacements(Collection $ids): Collection
+    {
         do {
             $count = $ids->count();
             $ids = Invoice::withTrashed()
@@ -97,14 +164,17 @@ class DemoDataCleaner
         return $ids;
     }
 
-    private function removeProducts(): array
+    private function demoProducts(): EloquentCollection
     {
-        $products = Product::withTrashed()
+        return Product::withTrashed()
             ->where(fn (Builder $q) => $q
                 ->whereIn('barcode', self::PRODUCT_BARCODES)
                 ->orWhere(fn (Builder $q) => $q->whereNull('barcode')->where('name', self::PRODUCT_WITHOUT_BARCODE)))
             ->get();
+    }
 
+    private function removeProducts(EloquentCollection $products): array
+    {
         $used = collect([InvoiceItem::class, InvoiceReturnItem::class, PurchaseInvoiceItem::class])
             ->flatMap(fn (string $model) => $model::query()->whereIn('product_id', $products->modelKeys())->pluck('product_id'))
             ->unique();
@@ -119,10 +189,8 @@ class DemoDataCleaner
         ];
     }
 
-    private function removeCustomers(): array
+    private function removeCustomers(EloquentCollection $customers): array
     {
-        $customers = Customer::withTrashed()->whereIn('phone', self::CUSTOMER_PHONES)->get();
-
         $used = Invoice::withTrashed()->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id')
             ->merge(Payment::query()->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id'))
             ->merge(InvoiceReturn::query()->whereIn('customer_id', $customers->modelKeys())->pluck('customer_id'))

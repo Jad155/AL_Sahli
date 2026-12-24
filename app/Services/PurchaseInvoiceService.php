@@ -17,6 +17,7 @@ use App\Models\PurchaseInvoiceItem;
 use App\Support\ErrorCode;
 use App\Support\LinePrice;
 use App\Support\MoneyRounding;
+use App\Support\ProductPrices;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Validation\ValidationException;
@@ -88,7 +89,7 @@ class PurchaseInvoiceService
                     'unit_cost_usd' => $unitCostUsd,
                     'unit_cost_syp' => $unit?->syp ?? 0,
                     'line_total_usd' => $lineUsd,
-                    'previous_cost_price_usd' => (float) $product->cost_price_usd,
+                    'previous_cost_price_usd' => $product->cost_price_usd, // null = ما كان إلو تكلفة
                 ]);
 
                 $this->stock->apply(new StockChangeData(
@@ -149,9 +150,8 @@ class PurchaseInvoiceService
                 // رجّع سعر التكلفة القديم بس إذا لسا سعر التكلفة هو يلي حطّتو هالفاتورة
                 $product = $this->products->find($item->product_id);
                 if ($item->unit_cost_usd !== null
-                    && $item->previous_cost_price_usd !== null
                     && abs((float) $product->cost_price_usd - (float) $item->unit_cost_usd) < 0.00005) {
-                    $this->products->update($product, ['cost_price_usd' => (float) $item->previous_cost_price_usd]);
+                    $this->products->update($product, ['cost_price_usd' => (float) $item->previous_cost_price_usd > 0 ? $item->previous_cost_price_usd : null]);
                 }
             }
 
@@ -189,20 +189,20 @@ class PurchaseInvoiceService
     {
         $changes = [];
 
-        if ($unitCostUsd !== null && $data->updateCostPrice) {
+        if ($unitCostUsd > 0 && $data->updateCostPrice) { // بضاعة ببلاش ما بتغيّر التكلفة
             $changes['cost_price_usd'] = $unitCostUsd;
         }
 
-        if ($item->firstPrice !== null) {
-            $changes['first_price_usd'] = $this->converter->toUsd($item->firstPrice, $data->currency, $rate);
-        }
+        $product = $this->products->find($product->id);
+        $prices = array_filter(['first' => $item->firstPrice, 'second' => $item->secondPrice], fn (?float $price) => $price !== null);
 
-        if ($item->secondPrice !== null) {
-            $changes['second_price_usd'] = $this->converter->toUsd($item->secondPrice, $data->currency, $rate);
+        if ($prices !== []) {
+            // المنتج بيضل مسعّر بعملته مهما كانت عملة فاتورة الشراء
+            $changes += ProductPrices::columns($product, $product->price_currency, $data->currency, $prices, $rate);
         }
 
         if ($changes !== []) {
-            $this->products->update($this->products->find($product->id), $changes);
+            $this->products->update($product, $changes);
         }
     }
 }

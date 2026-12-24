@@ -22,13 +22,14 @@ class MoneyTest extends ApiTestCase
 
     // 12
 
-    public function test_syp_typed_product_price_rounds_half_up_and_line_is_rounded_unit_times_quantity(): void
+    /** الليرة المحسوبة من سعر بالدولار بتتقرب لأقرب 10 (المنتج المسعّر بالليرة بـ ProductPricingTest) */
+    public function test_syp_of_a_usd_price_rounds_half_up_and_line_is_rounded_unit_times_quantity(): void
     {
         $ids = [];
-        foreach ([665 => 670, 664 => 660] as $typed => $expected) {
+        foreach (['4.4333' => 670, '4.4267' => 660] as $usd => $expected) {
             $product = $this->actingAsUser($this->admin())->postJson('/api/v1/products', [
-                'name' => "منتج {$typed}", 'cost_price' => 10, 'first_price' => $typed, 'second_price' => $typed,
-                'price_currency' => 'syp', 'initial_stock' => 50,
+                'name' => "منتج {$usd}", 'cost_price' => 0.1, 'first_price' => $usd, 'second_price' => $usd,
+                'price_currency' => 'usd', 'initial_stock' => 50,
             ])->assertCreated()->assertJsonPath('data.prices.first.syp', $expected);
             $ids[] = $product->json('data.id');
         }

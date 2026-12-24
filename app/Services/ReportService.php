@@ -8,6 +8,7 @@ use App\Support\UsdAmount;
 use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -171,6 +172,7 @@ class ReportService
                 'category_key' => $p->mainCategoryKey(),
                 'stock_quantity' => $p->stock_quantity,
                 'stock_value' => $this->money($value, MoneyRounding::unitSyp($value, $this->converter->rate())), // بالتكلفة
+                'cost_missing' => $p->cost_price_usd === null,
                 'last_sold_at' => $last?->toIso8601String(),
                 'days_without_sale' => (int) ($last ?? $p->created_at)->diffInDays(now()),
             ];
@@ -219,15 +221,61 @@ class ReportService
 
     public function margin(CarbonInterface $from, CarbonInterface $to): array
     {
+        $excluded = $this->reports->salesWithoutCost($from, $to);
+
         return [
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
-            'total' => $this->summarize($this->reports->salesTotals($from, $to)),
-            'by_category' => array_map(fn (array $row) => [
-                'category_id' => $row['category_id'],
-                'category_key' => $row['category_key'],
-                'category_name' => $row['category_name'],
-            ] + $this->summarize($row), $this->reports->categoryTotals($from, $to)),
+            // بس المبيعات يلي تكلفتها معروفة، والباقي بـ excluded_without_cost
+            'total' => $this->summarize($this->reports->salesTotals($from, $to, knownCostOnly: true)),
+            'by_category' => array_map($this->categoryRow(...), $this->reports->categoryTotals($from, $to, knownCostOnly: true)),
+            'excluded_without_cost' => [
+                'products_count' => $excluded['products_count'],
+                'units_sold' => $excluded['units'],
+                'revenue' => $this->money($excluded['adjusted_usd'], $excluded['adjusted_syp']),
+            ],
+        ];
+    }
+
+    /** كل المبيعات حسب الفئة الرئيسية */
+    public function categories(CarbonInterface $from, CarbonInterface $to): array
+    {
+        return array_map($this->categoryRow(...), $this->reports->categoryTotals($from, $to));
+    }
+
+    private function categoryRow(array $row): array
+    {
+        return [
+            'category_id' => $row['category_id'],
+            'category_key' => $row['category_key'],
+            'category_name' => $row['category_name'],
+        ] + $this->summarize($row);
+    }
+
+    /** مبيعات يوم واحد بدون تكلفة ولا ربح: الأدمن بيشوف كل البياعين، والوركر مبيعاته بس */
+    public function dailySales(CarbonInterface $day, User $viewer): array
+    {
+        $all = $viewer->role->canViewAllInvoices();
+        $rows = $this->reports->sellers($day->copy()->startOfDay(), $day->copy()->endOfDay(), $all ? null : $viewer->id);
+        usort($rows, fn (array $a, array $b) => $b['adjusted_usd'] <=> $a['adjusted_usd']);
+
+        $sales = fn (array $rows) => [
+            'invoices_count' => array_sum(array_column($rows, 'invoices_count')),
+            'units_sold' => array_sum(array_column($rows, 'units')),
+            'revenue' => $this->money(
+                MoneyRounding::plus(0, ...array_column($rows, 'adjusted_usd')),
+                MoneyRounding::plus(0, ...array_column($rows, 'adjusted_syp')),
+            ),
+        ];
+
+        return [
+            'date' => $day->toDateString(),
+            'scope' => $all ? 'all' : 'own',
+            'total' => $sales($rows),
+            'sellers' => array_map(
+                fn (array $row) => ['seller_id' => $row['seller_id'], 'seller_name' => $row['seller_name']] + $sales([$row]),
+                $rows
+            ),
         ];
     }
 
@@ -270,14 +318,16 @@ class ReportService
 
     public function inventory(): array
     {
-        $i = $this->reports->inventory();
-        $now = fn (float $usd) => $this->money($usd, MoneyRounding::unitSyp($usd, $this->converter->rate()));
+        $rate = $this->converter->rate();
+        $i = $this->reports->inventory($rate);
+        $now = fn (float $usd) => $this->money($usd, MoneyRounding::unitSyp($usd, $rate));
 
         return [
             'products_total' => $i['total'],
             'products_active' => $i['active'],
             'low_stock_count' => $i['low_stock'],
             'out_of_stock_count' => $i['out_of_stock'],
+            'products_without_cost' => $i['without_cost'], // مو محسوبين بـ at_cost
             'stock_value' => [
                 'at_cost' => $now($i['value_cost_usd']),
                 'at_first_price' => $now($i['value_first_usd']),
@@ -318,6 +368,7 @@ class ReportService
         return [
             'invoices_count' => $r['invoices_count'],
             'units_sold' => $r['units'],
+            'units_without_cost' => $r['units_without_cost'], // تكلفتهم مو معروفة ومحسوبة صفر بالربح
             'revenue' => $this->money($r['adjusted_usd'], $r['adjusted_syp']),
             'list_revenue' => $this->money($r['real_usd'], $r['real_syp']),
             'cost' => $this->money($r['cost_usd'], $r['cost_syp']),

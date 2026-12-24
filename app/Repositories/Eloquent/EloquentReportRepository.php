@@ -23,15 +23,25 @@ class EloquentReportRepository implements ReportRepositoryInterface
 {
     private const PROFIT_SQL = '(COALESCE(SUM(l.qty * l.adjusted_price), 0) - COALESCE(SUM(l.cost_qty * l.cost_price), 0))';
 
-    private const INTS = ['invoices_count', 'units'];
+    private const INTS = ['invoices_count', 'units', 'units_without_cost'];
 
     private const FLOATS = ['adjusted_usd', 'real_usd', 'cost_usd', 'adjusted_syp', 'real_syp', 'cost_syp'];
 
-    public function salesTotals(CarbonInterface $from, CarbonInterface $to): array
+    public function salesTotals(CarbonInterface $from, CarbonInterface $to, bool $knownCostOnly = false): array
     {
         return $this->cast(
-            $this->linesQuery($from, $to)->selectRaw($this->aggregates())->first()
+            $this->linesQuery($from, $to)
+                ->when($knownCostOnly, fn (Builder $q) => $q->whereNotNull('l.cost_price'))
+                ->selectRaw($this->aggregates())->first()
         );
+    }
+
+    public function salesWithoutCost(CarbonInterface $from, CarbonInterface $to): array
+    {
+        $row = $this->linesQuery($from, $to)->whereNull('l.cost_price')
+            ->selectRaw('COUNT(DISTINCT l.product_id) AS products_count, '.$this->aggregates())->first();
+
+        return ['products_count' => (int) $row->products_count] + $this->cast($row);
     }
 
     public function salesSeries(CarbonInterface $from, CarbonInterface $to, string $groupBy): array
@@ -73,10 +83,11 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->all();
     }
 
-    public function sellers(CarbonInterface $from, CarbonInterface $to): array
+    public function sellers(CarbonInterface $from, CarbonInterface $to, ?int $sellerId = null): array
     {
         return $this->linesQuery($from, $to)
             ->join('users', 'users.id', '=', 'l.seller_id')
+            ->when($sellerId !== null, fn (Builder $q) => $q->where('l.seller_id', $sellerId))
             ->selectRaw('l.seller_id, users.name AS seller_name, '.$this->aggregates())
             ->groupBy('l.seller_id', 'users.name')
             ->orderByRaw(self::PROFIT_SQL.' DESC')
@@ -140,16 +151,18 @@ class EloquentReportRepository implements ReportRepositoryInterface
         ];
     }
 
-    public function inventory(): array
+    public function inventory(float $rate): array
     {
+        $value = fn (string $tier) => "COALESCE(SUM(stock_quantity * CASE WHEN price_currency = 'syp' THEN {$tier}_price_syp / ? ELSE {$tier}_price_usd END), 0) AS value_{$tier}_usd";
         $row = Product::query()->selectRaw(
             'COUNT(*) AS total,
              COALESCE(SUM(is_active), 0) AS active,
              COALESCE(SUM(stock_quantity <= min_stock_alert), 0) AS low_stock,
              COALESCE(SUM(stock_quantity <= 0), 0) AS out_of_stock,
+             COUNT(CASE WHEN cost_price_usd IS NULL THEN 1 END) AS without_cost,
              COALESCE(SUM(stock_quantity * cost_price_usd), 0) AS value_cost_usd,
-             COALESCE(SUM(stock_quantity * first_price_usd), 0) AS value_first_usd,
-             COALESCE(SUM(stock_quantity * second_price_usd), 0) AS value_second_usd'
+             '.$value('first').', '.$value('second'),
+            [$rate, $rate],
         )->first();
 
         return [
@@ -157,6 +170,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
             'active' => (int) $row->active,
             'low_stock' => (int) $row->low_stock,
             'out_of_stock' => (int) $row->out_of_stock,
+            'without_cost' => (int) $row->without_cost,
             'value_cost_usd' => (float) $row->value_cost_usd,
             'value_first_usd' => (float) $row->value_first_usd,
             'value_second_usd' => (float) $row->value_second_usd,
@@ -330,9 +344,10 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->all();
     }
 
-    public function categoryTotals(CarbonInterface $from, CarbonInterface $to): array
+    public function categoryTotals(CarbonInterface $from, CarbonInterface $to, bool $knownCostOnly = false): array
     {
         return $this->linesQuery($from, $to)
+            ->when($knownCostOnly, fn (Builder $q) => $q->whereNotNull('l.cost_price'))
             ->leftJoin('products', 'products.id', '=', 'l.product_id')
             ->leftJoin('categories', 'categories.id', '=', 'products.category_id')
             ->leftJoin('categories AS main', 'main.id', '=', DB::raw('COALESCE(categories.parent_id, categories.id)'))
@@ -422,6 +437,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
     {
         return "COUNT(DISTINCT CASE WHEN l.kind = 'sale' THEN l.invoice_id END) AS invoices_count,
             COALESCE(SUM(l.qty), 0) AS units,
+            COALESCE(SUM(CASE WHEN l.cost_price IS NULL THEN l.qty ELSE 0 END), 0) AS units_without_cost,
             COALESCE(SUM(l.qty * l.adjusted_price), 0) AS adjusted_usd,
             COALESCE(SUM(l.qty * l.real_price), 0) AS real_usd,
             COALESCE(SUM(l.cost_qty * l.cost_price), 0) AS cost_usd,

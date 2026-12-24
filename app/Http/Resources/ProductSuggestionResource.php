@@ -6,8 +6,7 @@ use App\Enums\PriceTier;
 use App\Models\Product;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
-use App\Support\MoneyRounding;
-use App\Support\UsdAmount;
+use App\Support\LinePrice;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -23,7 +22,8 @@ class ProductSuggestionResource extends JsonResource
     public function toArray(Request $request): array
     {
         $tier = PriceTier::tryFrom((string) $request->query('price_tier')) ?? PriceTier::First;
-        $usd = $this->priceFor($tier);
+        $price = LinePrice::listPrice($this->resource, $tier, app(CurrencyConverter::class)->rate());
+        $lowest = $price?->lowest($this->resource, $tier);
 
         return [
             'id' => $this->id,
@@ -36,9 +36,10 @@ class ProductSuggestionResource extends JsonResource
             'price' => [
                 'tier' => $tier->value,
                 'tier_label' => $tier->label(),
-                'usd' => UsdAmount::of($usd),
-                'syp' => MoneyRounding::unitSyp($usd, app(CurrencyConverter::class)->rate()),
-            ],
+            ] + LinePrice::json($price),
+            'price_currency' => $this->price_currency->value,
+            'price_missing' => $price === null,
+            'min_price' => $lowest === null ? null : LinePrice::json($lowest),
             'stock_quantity' => $this->stock_quantity,
             'is_low_stock' => $this->isLowStock(),
             'is_active' => $this->is_active,

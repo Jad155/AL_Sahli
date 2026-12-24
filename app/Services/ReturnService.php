@@ -138,7 +138,7 @@ class ReturnService
                     $refundCurrency = $data->refundCurrency->value;
                     $refundMethod = $data->refundMethod->value;
                     $refundAmount = $data->refundCurrency === Currency::Syp
-                        ? MoneyRounding::syp($remainder->syp)
+                        ? $remainder->syp
                         : $remainder->usd;
                 }
             }

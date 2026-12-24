@@ -18,7 +18,6 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\InvoiceReturn;
 use App\Support\Amount;
-use App\Support\MoneyRounding;
 use App\Support\ErrorCode;
 use Illuminate\Database\ConnectionInterface;
 
@@ -240,11 +239,11 @@ class InvoiceReissueService
                 } else {
                     $changes += [
                         'refund_usd' => $excess->usd,
-                        'refund_syp' => MoneyRounding::syp($excess->syp),
+                        'refund_syp' => $excess->syp,
                         'refund_currency' => $data->refundCurrency->value,
                         'refund_method' => $data->refundMethod->value,
                         'refund_amount' => $data->refundCurrency === Currency::Syp
-                            ? MoneyRounding::syp($excess->syp)
+                            ? $excess->syp
                             : $excess->usd,
                     ];
                 }

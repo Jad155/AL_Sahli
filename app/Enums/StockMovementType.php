@@ -8,4 +8,5 @@ enum StockMovementType: string
     case Sale = 'sale';
     case Adjustment = 'adjustment';
     case Return = 'return';
+    case Import = 'import'; // كمية من ملف إكسل (products/import)
 }

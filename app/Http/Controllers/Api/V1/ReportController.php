@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Support\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DailySalesRequest;
 use App\Http\Requests\DebtReportRequest;
 use App\Http\Requests\ListRequest;
 use App\Http\Requests\ReportRangeRequest;
@@ -87,6 +88,18 @@ class ReportController extends Controller
     public function margin(ReportRangeRequest $request): JsonResponse
     {
         return ApiResponse::success($this->service->margin($request->from(), $request->to()), ApiResponse::MSG_FETCHED);
+    }
+
+    /** المبيعات حسب الفئة الرئيسية */
+    public function categories(ReportRangeRequest $request): JsonResponse
+    {
+        return ApiResponse::success($this->service->categories($request->from(), $request->to()), ApiResponse::MSG_FETCHED);
+    }
+
+    /** مبيعات يوم (الافتراضي اليوم) لكل الأدوار: الوركر بيشوف مبيعاته بس */
+    public function dailySales(DailySalesRequest $request): JsonResponse
+    {
+        return ApiResponse::success($this->service->dailySales($request->day(), $request->user()), ApiResponse::MSG_FETCHED);
     }
 
     public function inventory(): JsonResponse

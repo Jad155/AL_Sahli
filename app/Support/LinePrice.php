@@ -4,26 +4,81 @@ namespace App\Support;
 
 use App\Enums\Currency;
 use App\Enums\PriceTier;
+use App\Exceptions\BusinessException;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 
-/** سعر وحدة على سطر فاتورة: بالدولار (خانتين) وبالليرة (مقرّب لأقرب 10)، والتنين بينحفظوا على السطر. */
+/**
+ * سعر وحدة على سطر فاتورة: بالدولار (خانتين) وبالليرة، والتنين بينحفظوا على السطر.
+ * الليرة مقرّبة لأقرب 10، إلا المنتج المسعّر بالليرة: سعره بيضل متل ما انكتب.
+ */
 final readonly class LinePrice
 {
     private function __construct(public float $usd, public float $syp) {}
 
-    /** سعر المنتج من القائمة (أول/ثاني) */
+    /** سعر المنتج من القائمة (أول/ثاني). null = المنتج ما إلو هالسعر */
+    public static function listPrice(Product $product, PriceTier $tier, float $rate): ?self
+    {
+        $price = $product->storedPrice($tier);
+
+        return $price === null ? null : self::typed($price, $product->price_currency, $rate, $product);
+    }
+
+    /** سعر القائمة للبيع: إذا ناقص => price_missing (ما منبيع بصفر أبداً) */
     public static function fromProduct(Product $product, PriceTier $tier, float $rate): self
     {
-        return self::fromUsd($product->priceFor($tier), $rate);
+        return self::listPrice($product, $tier, $rate) ?? throw BusinessException::rule(
+            ErrorCode::PRICE_MISSING, 'price_tier',
+            "المنتج «{$product->name}» ما إلو {$tier->label()}، فما فيك تبيعو فيه. بيعو بالسعر الموجود أو خلي السوبر أدمن يحدد الناقص."
+        );
     }
 
     /** سعر انكتب بالإيد بالدولار أو بالليرة */
-    public static function typed(float $amount, Currency $currency, float $rate): self
+    public static function typed(float $amount, Currency $currency, float $rate, ?Product $product = null): self
     {
         return $currency === Currency::Syp
-            ? new self(MoneyRounding::sypToUsd($amount, $rate), MoneyRounding::syp($amount))
+            ? new self(MoneyRounding::sypToUsd($amount, $rate), self::roundSyp($amount, $product))
             : self::fromUsd($amount, $rate);
+    }
+
+    /** السعر المحفوظ على السطر: سعر القائمة وقت البيع، أو سعر البيع (adjusted) */
+    public static function ofLine(InvoiceItem $item, bool $adjusted = false): self
+    {
+        $prefix = $adjusted ? 'adjusted' : 'real';
+
+        return new self((float) $item->{"{$prefix}_unit_price_usd"}, (float) $item->{"{$prefix}_unit_price_syp"});
+    }
+
+    /** أقل سعر مسموح بعد أقصى خصم. null = بلا حد */
+    public function lowest(Product $product, PriceTier $tier): ?self
+    {
+        $percent = $product->maxDiscountPercent($tier);
+        if ($percent === null) {
+            return null;
+        }
+
+        $left = MoneyRounding::minus(1, $percent / 100);
+
+        return new self(
+            MoneyRounding::usd(MoneyRounding::times($this->usd, $left)),
+            self::roundSyp(MoneyRounding::times($this->syp, $left), $product),
+        );
+    }
+
+    private static function roundSyp(float $amount, ?Product $product): float
+    {
+        return $product?->price_currency === Currency::Syp ? round($amount, 2) : MoneyRounding::syp($amount);
+    }
+
+    public function in(Currency $currency): float
+    {
+        return $currency === Currency::Syp ? $this->syp : $this->usd;
+    }
+
+    /** شكل السعر بالـ JSON. السعر الناقص بيطلع صفر (الواجهات بتتوقع أرقام) وبيتعلّم بـ missing_prices */
+    public static function json(?self $price): array
+    {
+        return ['usd' => UsdAmount::of($price?->usd), 'syp' => $price?->syp ?? 0];
     }
 
     public static function fromUsd(float $usd, float $rate): self
@@ -53,15 +108,18 @@ final readonly class LinePrice
     /**
      * أسعار سطر مسودة بعد ما تغيّر سعر الصرف.
      * سعر القائمة بينحسب من سعر المنتج الأصلي (4 خانات) حتى ما يضيع التقريب.
+     * المنتج المسعّر بالليرة بتضل ليرته متل ما هي وبيتغيّر الدولار بس.
      */
     public static function atNewRate(InvoiceItem $item, float $rate): array
     {
-        $real = self::fromUsd((float) $item->real_unit_price_usd, $rate);
-
-        if ($item->product !== null) {
-            $list = self::fromProduct($item->product, $item->price_tier, $rate);
-            $real = $list->usd === $real->usd ? $list : $real;
+        if ($item->product?->price_currency === Currency::Syp) {
+            return self::typed((float) $item->real_unit_price_syp, Currency::Syp, $rate, $item->product)->real()
+                + self::typed((float) $item->adjusted_unit_price_syp, Currency::Syp, $rate, $item->product)->adjusted();
         }
+
+        $real = self::fromUsd((float) $item->real_unit_price_usd, $rate);
+        $list = $item->product === null ? null : self::listPrice($item->product, $item->price_tier, $rate);
+        $real = $list?->usd === $real->usd ? $list : $real;
 
         $adjusted = self::isListPrice($item) ? $real : self::fromUsd((float) $item->adjusted_unit_price_usd, $rate);
 

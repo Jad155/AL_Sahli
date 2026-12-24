@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Currency;
 use App\Enums\PriceTier;
 use App\Support\SearchNormalizer;
 use Illuminate\Database\Eloquent\Model;
@@ -16,8 +17,12 @@ class Product extends Model
     protected $fillable = [
         'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'description', 'image_path',
         'cost_price_usd', 'first_price_usd', 'second_price_usd',
+        'price_currency', 'first_price_syp', 'second_price_syp',
+        'first_max_discount_percent', 'second_max_discount_percent',
         'stock_quantity', 'min_stock_alert', 'is_active',
     ];
+
+    protected $attributes = ['price_currency' => 'usd'];
 
     protected $hidden = ['search_text'];
 
@@ -40,14 +45,35 @@ class Product extends Model
             'cost_price_usd' => 'decimal:4',
             'first_price_usd' => 'decimal:4',
             'second_price_usd' => 'decimal:4',
+            'price_currency' => Currency::class,
+            'first_price_syp' => 'decimal:2',
+            'second_price_syp' => 'decimal:2',
+            'first_max_discount_percent' => 'decimal:2',
+            'second_max_discount_percent' => 'decimal:2',
             'is_active' => 'boolean',
         ];
     }
 
-    /** سعر المنتج حسب فئة السعر (أول/ثاني) بالدولار */
-    public function priceFor(PriceTier $tier): float
+    /** السعر المحفوظ (أول/ثاني) بعملة المنتج price_currency. null = ما إلو سعر */
+    public function storedPrice(PriceTier $tier): ?float
     {
-        return (float) $this->{$tier->priceColumn()};
+        $price = (float) $this->{$tier->priceColumn($this->price_currency)};
+
+        return $price > 0 ? $price : null;
+    }
+
+    /** @return list<string> أسماء الأسعار الناقصة: first أو second */
+    public function missingPrices(): array
+    {
+        return array_values(array_filter(PriceTier::values(), fn (string $tier) => $this->storedPrice(PriceTier::from($tier)) === null));
+    }
+
+    /** أقصى خصم مسموح على هالسعر بالمية. null = بلا حد */
+    public function maxDiscountPercent(PriceTier $tier): ?float
+    {
+        $percent = $this->{"{$tier->value}_max_discount_percent"};
+
+        return $percent === null ? null : (float) $percent;
     }
 
     public function category(): BelongsTo

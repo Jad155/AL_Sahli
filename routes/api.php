@@ -45,6 +45,9 @@ Route::prefix('v1')->group(function () {
         Route::post('products/identify', [ProductController::class, 'identify'])->middleware('throttle:30,1');
         Route::get('products/{product}', [ProductController::class, 'show']);
 
+        // مبيعات اليوم: السوبر أدمن والأدمن بيشوفوا كل البياعين، والوركر مبيعاته بس
+        Route::get('reports/daily-sales', [ReportController::class, 'dailySales']);
+
         // الزباين: تصفح + إضافة
         Route::get('customers', [CustomerController::class, 'index']);
         Route::post('customers', [CustomerController::class, 'store']);
@@ -100,6 +103,11 @@ Route::prefix('v1')->group(function () {
 
         Route::post('products', [ProductController::class, 'store']);
         Route::put('products/{product}', [ProductController::class, 'update']);
+        // للسوبر أدمن بس، ولازم يكونوا قبل products/{product}
+        Route::middleware('role:super_admin')->group(function () {
+            Route::patch('products/bulk', [ProductController::class, 'bulkUpdate']);
+            Route::post('products/import', [ProductController::class, 'import'])->middleware('throttle:20,1');
+        });
         // PATCH: بس الحقول يلي بدك تغيّرها (مثلاً is_active لحالو)
         Route::patch('products/{product}', [ProductController::class, 'update']);
         // صور المنتج: ترتيب / تغيير الأساسية / حذف (الإضافة بـ images[] مع الإنشاء أو التعديل)
@@ -173,6 +181,7 @@ Route::prefix('v1')->group(function () {
             Route::get('debt-aging', 'debtAging');
             Route::get('price-edits', 'priceEdits');
             Route::get('margin', 'margin');
+            Route::get('categories', 'categories');
             // الديون: مين مدين ومين دافع دفعة، "دفع 100 من 200"
             Route::get('debts', 'debts');
             Route::get('debtors', 'debtors');

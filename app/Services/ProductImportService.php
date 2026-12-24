@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Enums\Currency;
+use App\Enums\PriceTier;
 use App\Models\Category;
 use App\Models\ExchangeRate;
 use App\Models\Product;
+use App\Support\ProductPrices;
 use App\Support\SearchNormalizer;
 use App\Support\XlsxReader;
 use Illuminate\Database\ConnectionInterface;
@@ -14,7 +16,8 @@ use RuntimeException;
 
 /**
  * استيراد منتجات الأمين من ملف Excel (ورقة products). مفتاح المطابقة: product_code.
- * - منتج جديد: بينضاف بكميته صفر وتكلفته صفر (مو موجودين بالملف، بينعبّوا من فاتورة شراء).
+ * - منتج جديد: بينضاف بكميته صفر وبلا تكلفة (مو موجودين بالملف، بينعبّوا من products/import?type=stock أو فاتورة شراء).
+ * - المسعّر بالليرة بالملف بينحفظ بالليرة متل ما هو (price_currency = syp).
  * - منتج موجود: بيتحدّث اسمه وأسعاره بس. الفئة والباركود والوصف والصور والمخزون ما بينلمسوا (بيتعدّلوا من اللوحة).
  * - بلا سعر أول أو تاني: بينضاف موقوف (is_active = false) حتى ما ينباع بصفر.
  * كله أو ولا شي: أي غلط بالملف بيوقف الاستيراد كامل.
@@ -29,16 +32,19 @@ class ProductImportService
     ];
 
     public function __construct(
-        private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
     ) {}
 
     /**
+     * @param  bool  $sypOnly  بس الأسطر المسعّرة بالليرة، والباقي ما بينلمس
      * @return array{rate: float, created: int, updated: int, unchanged: int, deleted: list<string>, inactive: list<string>, syp: int}
      */
-    public function import(string $path, bool $dryRun = false): array
+    public function import(string $path, bool $dryRun = false, bool $sypOnly = false): array
     {
         $rows = $this->read($path);
+        if ($sypOnly) {
+            $rows = array_filter($rows, fn (array $row) => $row['price_currency'] === 'SYP');
+        }
         // من القاعدة مباشرة مو من الكاش: الأمر ممكن يشتغل من جهاز تاني على قاعدة السيرفر
         $rate = (float) (ExchangeRate::query()->latest('id')->value('usd_to_syp') ?? config('pricing.default_usd_to_syp'));
 
@@ -67,8 +73,9 @@ class ProductImportService
 
         foreach ($rows as $row) {
             $label = "{$row['product_code']} {$row['name']}";
-            $prices = $this->prices($row, $rate);
-            $priced = ! in_array(null, $prices, true);
+            $prices = $this->prices($row);
+            $priced = count($prices) === count(PriceTier::cases());
+            $currency = Currency::from(strtolower($row['price_currency']));
             $result['syp'] += $row['price_currency'] === 'SYP' ? 1 : 0;
             $product = $existing->get($row['product_code']);
 
@@ -83,8 +90,8 @@ class ProductImportService
             }
 
             if ($product !== null) {
-                $wasUnpriced = (float) $product->first_price_usd <= 0 || (float) $product->second_price_usd <= 0;
-                $product->fill(['name' => $row['name']] + array_filter($prices, fn (?float $price) => $price !== null));
+                $wasUnpriced = $product->missingPrices() !== [];
+                $product->fill(['name' => $row['name']] + ProductPrices::columns($product, $currency, $currency, $prices, $rate));
                 if ($priced && $wasUnpriced) {
                     $product->is_active = true; // كان موقوف لأن سعره ناقص
                 }
@@ -100,14 +107,12 @@ class ProductImportService
                 'barcode' => $row['barcode'],
                 'category_id' => $categories[$row['main_category_key']][$row['subcategory'] ?? ''],
                 'description' => $row['unit'] === null ? null : "الوحدة: {$row['unit']}",
-                'first_price_usd' => $prices['first_price_usd'] ?? 0,
-                'second_price_usd' => $prices['second_price_usd'] ?? 0,
                 'is_active' => $priced,
                 // insert ما بيمر على Product::saving
                 'search_text' => SearchNormalizer::forIndex($row['name'], $row['product_code'], $row['barcode'], null),
                 'created_at' => now(),
                 'updated_at' => now(),
-            ];
+            ] + ProductPrices::columns(null, $currency, $currency, $prices, $rate);
         }
 
         // دفعات: أسرع بكتير لما القاعدة على الإنترنت
@@ -119,17 +124,15 @@ class ProductImportService
         return $result;
     }
 
-    /** @return array{first_price_usd: ?float, second_price_usd: ?float} */
-    private function prices(array $row, float $rate): array
+    /** @return array<string, float> [first|second => السعر بعملة المنتج]، والناقص مو موجود */
+    private function prices(array $row): array
     {
-        $currency = $row['price_currency'] === 'SYP' ? Currency::Syp : Currency::Usd;
-        $price = function (string $tier) use ($row, $currency, $rate): ?float {
-            $amount = (float) $row["{$tier}_price_{$currency->value}"];
+        $prices = [];
+        foreach (PriceTier::values() as $tier) {
+            $prices[$tier] = (float) $row["{$tier}_price_".strtolower($row['price_currency'])];
+        }
 
-            return $amount > 0 ? $this->converter->toUsd($amount, $currency, $rate) : null;
-        };
-
-        return ['first_price_usd' => $price('first'), 'second_price_usd' => $price('second')];
+        return array_filter($prices);
     }
 
     /** @return array<string, array<string, int>> [مفتاح الفئة الرئيسية][اسم الفرعية] => id، والفرعية الناقصة بتنضاف */
