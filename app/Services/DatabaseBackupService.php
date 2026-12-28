@@ -22,7 +22,7 @@ class DatabaseBackupService
 
     private const MANIFEST = '-- ROWS ';
 
-    /** @return array{path: string, bytes: int, rows: int} */
+    /** @return array{path: string, bytes: int, rows: int, tables: array<string, int>} tables = عدد السطور بكل جدول */
     public function create(): array
     {
         $connection = $this->mysql(DB::connection());
@@ -33,7 +33,7 @@ class DatabaseBackupService
             $path = self::DIRECTORY.'/backup-'.now()->format('Y-m-d_His').'.sql.gz';
             $this->upload($file, $path);
 
-            return ['path' => $path, 'bytes' => (int) filesize($file), 'rows' => array_sum($rows)];
+            return ['path' => $path, 'bytes' => (int) filesize($file), 'rows' => array_sum($rows), 'tables' => $rows];
         } finally {
             @unlink($file);
         }

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\DatabaseBackupService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -27,7 +28,7 @@ class BackupDatabase extends Command
 
         // المسح بعد نجاح النسخة الجديدة بس
         $pruned = $backups->prune(config('backup.keep_days'));
-        Log::info('Database backup stored.', $backup + ['pruned' => $pruned]);
+        Log::info('Database backup stored.', Arr::except($backup, 'tables') + ['pruned' => $pruned]);
         $this->info("انحفظت النسخة {$backup['path']} ({$backup['bytes']} بايت، {$backup['rows']} سطر). انمسح {$pruned} نسخ قديمة.");
 
         return self::SUCCESS;
