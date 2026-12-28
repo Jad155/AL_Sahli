@@ -329,7 +329,7 @@ class WarehouseRulesTest extends ApiTestCase
 
         $response = $this->postJson('/api/v1/purchases', ['items' => [['barcode' => '0000000', 'quantity' => 1, 'unit_cost' => 2]]]);
         $this->assertEnvelope($response, false, 404, 'product_not_found');
-        $response->assertJsonPath('data.errors', ['items.0.barcode' => ['لا يوجد منتج بهذا الباركود. ضيف المنتج أولاً.']]);
+        $response->assertJsonPath('data.errors', ['items.0.barcode' => ['لا يوجد منتج بهذا الباركود. أضف المنتج أولاً.']]);
     }
 
     // 7) تعديل الفاتورة النهائية للسوبر أدمن بس
@@ -422,6 +422,6 @@ class WarehouseRulesTest extends ApiTestCase
 
         $response = $this->patchJson("/api/v1/invoices/{$a->id}/payment-status", ['payment_status' => 'unpaid']);
         $this->assertEnvelope($response, false, 422, 'payment_shared');
-        $this->assertStringContainsString('موزّعة على فواتير تانية', $response->json('message'));
+        $this->assertStringContainsString('موزّعة على فواتير أخرى', $response->json('message'));
     }
 }

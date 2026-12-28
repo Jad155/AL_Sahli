@@ -17,6 +17,9 @@ if [ "${RUN_SEED}" = "true" ]; then
   php artisan db:seed --force || echo "db:seed failed (probably already seeded) - continuing"
 fi
 
+# Warns in the deploy log when product photos would be lost on the next deploy
+php artisan images:check || true
+
 php artisan config:cache
 php artisan route:cache || true
 php artisan view:cache || true

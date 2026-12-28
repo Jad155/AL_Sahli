@@ -17,6 +17,7 @@ class ConfirmScanRequest extends FormRequest
     {
         return [
             'product_id' => ['required', 'integer', Rule::exists('products', 'id')->whereNull('deleted_at')],
+            'product_unit_id' => ['nullable', 'integer'], // من units المنتج، والافتراضي الوحدة الأساسية (أو وحدة الباركود)
             'quantity' => ['nullable', 'integer', 'min:1'],
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
         ];

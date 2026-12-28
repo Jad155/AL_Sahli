@@ -32,6 +32,7 @@ final readonly class ProductData
         public ?UploadedFile $image = null,
         public array $images = [],       // صور إضافية (UploadedFile[])
         public ?array $only = null,       // بالتعديل: الأعمدة يلي بتتغير بس
+        public ?array $units = null,      // list<ProductUnitData>: null = ما انبعتت (بتضل)، فاضية = بلا وحدات
     ) {}
 
     /** @param  Product|null  $product  المنتج الحالي بالتعديل */

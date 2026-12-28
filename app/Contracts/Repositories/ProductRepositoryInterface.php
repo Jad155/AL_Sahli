@@ -2,14 +2,21 @@
 
 namespace App\Contracts\Repositories;
 
+use App\DTOs\ScannedProduct;
 use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 
 interface ProductRepositoryInterface
 {
-    /** filters: search, category_id (مع تصنيفاتها), manufacturer, low_stock, active_only */
+    /** filters: search, category_id (مع تصنيفاتها), manufacturer, low_stock, active_only, completion_reasons */
     public function paginate(array $filters, int $perPage): LengthAwarePaginator;
+
+    /**
+     * @param  list<\App\Enums\CompletionReason>  $reasons
+     * @return array<string, int> all + رقم لكل سبب
+     */
+    public function needsCompletionCounts(array $filters, array $reasons): array;
 
     /**
      * بحث فوري خفيف (بدون عدّ الصفحات) - نفس فلاتر paginate
@@ -34,7 +41,8 @@ interface ProductRepositoryInterface
 
     public function findForUpdate(int $id): Product;
 
-    public function findByBarcode(string $barcode): ?Product;
+    /** باركود المنتج (= وحدته الأساسية) أو باركود وحدة من وحداته */
+    public function findByBarcode(string $barcode): ?ScannedProduct;
 
     /** @param list<int> $ids */
     public function findActiveByIds(array $ids): Collection;

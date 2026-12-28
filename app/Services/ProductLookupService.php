@@ -9,6 +9,7 @@ use App\Contracts\Services\ProductRecognizerInterface;
 use App\DTOs\ProductMatch;
 use App\DTOs\RecognitionResult;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -42,15 +43,16 @@ class ProductLookupService
 
     public function byBarcode(string $barcode): ProductMatch
     {
-        $product = $this->products->findByBarcode(trim($barcode))
+        $scanned = $this->products->findByBarcode(trim($barcode))
             ?? throw new BusinessException("لا يوجد منتج بالباركود {$barcode}.", ErrorCode::PRODUCT_NOT_FOUND, 404);
 
         return new ProductMatch(
             method: ProductMatch::METHOD_BARCODE,
-            product: $product,
+            product: $scanned->product,
             confidence: 1.0,
             candidates: new Collection,
             barcodeRead: $barcode,
+            unit: $scanned->unit,
         );
     }
 
@@ -69,15 +71,16 @@ class ProductLookupService
             $label = $this->recognizer->readLabel($image);
 
             if ($label->barcode !== null
-                && ($product = $this->products->findByBarcode($label->barcode)) !== null
-                && $product->is_active) {
+                && ($scanned = $this->products->findByBarcode($label->barcode)) !== null
+                && $scanned->product->is_active) {
                 return new ProductMatch(
                     method: ProductMatch::METHOD_IMAGE,
-                    product: $product,
+                    product: $scanned->product,
                     confidence: 0.95,
                     candidates: new Collection,
                     barcodeRead: $label->barcode,
                     reason: 'تمت المطابقة بالباركود المقروء من الصورة.',
+                    unit: $scanned->unit,
                 );
             }
 
@@ -96,7 +99,7 @@ class ProductLookupService
         }
 
         $result = $this->recognizer->identify($image, $catalog);
-        [$product, $confidence] = $this->resolveMatch($result, $onlyProductIds);
+        [$product, $confidence, $unit] = $this->resolveMatch($result, $onlyProductIds);
 
         $ids = array_values(array_unique(array_filter([$product?->id, ...$result->alternativeIds])));
         $candidates = $this->load($ids, $restricted)
@@ -111,27 +114,28 @@ class ProductLookupService
             barcodeRead: $result->barcodeRead,
             reason: $result->reason,
             candidateConfidences: $result->alternativeConfidences,
+            unit: $unit,
         );
     }
 
     /**
      * @param  list<int>|null  $onlyProductIds
-     * @return array{0: ?Product, 1: float}
+     * @return array{0: ?Product, 1: float, 2: ?ProductUnit}
      */
     private function resolveMatch(RecognitionResult $result, ?array $onlyProductIds): array
     {
         // باركود مقروء من الصورة ومطابق تماماً لمنتج في القاعدة = أقوى دليل
         if ($result->barcodeRead !== null
             && ($byBarcode = $this->products->findByBarcode($result->barcodeRead)) !== null
-            && ($onlyProductIds === null || in_array($byBarcode->id, $onlyProductIds, true))) {
-            return [$byBarcode, max($result->confidence, 0.95)];
+            && ($onlyProductIds === null || in_array($byBarcode->product->id, $onlyProductIds, true))) {
+            return [$byBarcode->product, max($result->confidence, 0.95), $byBarcode->unit];
         }
 
         if ($result->productId === null) {
-            return [null, 0.0];
+            return [null, 0.0, null];
         }
 
-        return [$this->load([$result->productId], $onlyProductIds !== null)->first(), $result->confidence];
+        return [$this->load([$result->productId], $onlyProductIds !== null)->first(), $result->confidence, null];
     }
 
     /** يحمّل المنتجات بنفس ترتيب المعرفات */

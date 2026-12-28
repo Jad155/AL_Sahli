@@ -38,7 +38,7 @@ class UserController extends Controller
     {
         return ApiResponse::success(
             UserResource::make($this->service->resetPassword($user, $request->validated('password'))),
-            'تم تغيير كلمة المرور، ولازم يسجّل دخول من جديد.',
+            'تم تغيير كلمة المرور، وعلى المستخدم تسجيل الدخول من جديد.',
         );
     }
 

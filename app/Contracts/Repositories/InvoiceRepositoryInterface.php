@@ -5,6 +5,7 @@ namespace App\Contracts\Repositories;
 use App\Enums\InvoiceAuditAction;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\ProductUnit;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 
@@ -22,7 +23,8 @@ interface InvoiceRepositoryInterface
 
     public function createItem(Invoice $invoice, array $attributes): InvoiceItem;
 
-    public function findItemByProduct(Invoice $invoice, int $productId): ?InvoiceItem;
+    /** سطر المنتج بنفس الوحدة ونفس المعامل. السطر بلا وحدة = الوحدة الأساسية */
+    public function findItemByProduct(Invoice $invoice, int $productId, ?ProductUnit $unit): ?InvoiceItem;
 
     public function updateItem(InvoiceItem $item, array $attributes): InvoiceItem;
 

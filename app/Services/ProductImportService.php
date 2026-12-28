@@ -7,6 +7,7 @@ use App\Enums\PriceTier;
 use App\Models\Category;
 use App\Models\ExchangeRate;
 use App\Models\Product;
+use App\Models\ProductUnit;
 use App\Support\ProductPrices;
 use App\Support\SearchNormalizer;
 use App\Support\XlsxReader;
@@ -144,7 +145,7 @@ class ProductImportService
         foreach ($rows as $line => $row) {
             $key = $row['main_category_key'];
             $name = $row['subcategory'] ?? '';
-            $parentId = $main[$key] ?? throw new RuntimeException("السطر {$line}: ما في فئة رئيسية مفتاحها «{$key}».");
+            $parentId = $main[$key] ?? throw new RuntimeException("السطر {$line}: لا توجد فئة رئيسية مفتاحها «{$key}».");
             $ids[$key][$name] ??= $name === ''
                 ? $parentId
                 : Category::query()->firstOrCreate(['parent_id' => $parentId, 'name' => $name])->id;
@@ -162,9 +163,10 @@ class ProductImportService
             }
         }
 
-        $taken = Product::withTrashed()->whereIn('barcode', $barcodes)->pluck('barcode');
+        $taken = Product::withTrashed()->whereIn('barcode', $barcodes)->pluck('barcode')
+            ->merge(ProductUnit::query()->whereIn('barcode', $barcodes)->pluck('barcode'));
         if ($taken->isNotEmpty()) {
-            throw new RuntimeException('باركود مستخدم لمنتج تاني بالقاعدة: '.$taken->implode('، '));
+            throw new RuntimeException('باركود مستخدم لمنتج آخر: '.$taken->implode('، '));
         }
     }
 
@@ -172,12 +174,12 @@ class ProductImportService
     {
         $rows = XlsxReader::rows($path, self::SHEET);
         if ($rows === []) {
-            throw new RuntimeException('ورقة products فاضية.');
+            throw new RuntimeException('ورقة products فارغة.');
         }
 
         $missing = array_diff(self::COLUMNS, array_keys(reset($rows)));
         if ($missing !== []) {
-            throw new RuntimeException('أعمدة ناقصة بالملف: '.implode('، ', $missing));
+            throw new RuntimeException('أعمدة ناقصة في الملف: '.implode('، ', $missing));
         }
 
         $errors = [];
@@ -186,7 +188,7 @@ class ProductImportService
         foreach ($rows as $line => $row) {
             foreach (['product_code' => 50, 'name' => 255] as $column => $max) {
                 if ($row[$column] === null || mb_strlen($row[$column]) > $max) {
-                    $errors[] = "السطر {$line}: {$column} فاضي أو أطول من {$max} حرف";
+                    $errors[] = "السطر {$line}: {$column} فارغ أو أطول من {$max} حرف";
                 }
             }
 
@@ -198,18 +200,18 @@ class ProductImportService
             }
 
             if (! in_array($row['price_currency'], ['USD', 'SYP'], true)) {
-                $errors[] = "السطر {$line}: price_currency لازم يكون USD أو SYP";
+                $errors[] = "السطر {$line}: price_currency يجب أن تكون USD أو SYP";
             }
 
             foreach (['first_price_usd', 'second_price_usd', 'first_price_syp', 'second_price_syp'] as $column) {
                 if ($row[$column] !== null && (! is_numeric($row[$column]) || $row[$column] < 0)) {
-                    $errors[] = "السطر {$line}: {$column} «{$row[$column]}» مو رقم صحيح";
+                    $errors[] = "السطر {$line}: {$column} «{$row[$column]}» ليست رقماً صحيحاً";
                 }
             }
         }
 
         if ($errors !== []) {
-            throw new RuntimeException("الملف فيه أخطاء وما انضاف شي:\n".implode("\n", array_slice($errors, 0, 30)));
+            throw new RuntimeException("في الملف أخطاء ولم يُضف أي منتج:\n".implode("\n", array_slice($errors, 0, 30)));
         }
 
         return $rows;

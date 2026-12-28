@@ -18,8 +18,9 @@ class UpdateInvoiceItemRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'quantity' => ['required_without_all:adjusted_unit_price,price_tier', 'nullable', 'integer', 'min:1'],
-            'adjusted_unit_price' => ['required_without_all:quantity,price_tier', 'nullable', 'numeric', 'min:0'],
+            'quantity' => ['required_without_all:adjusted_unit_price,price_tier,product_unit_id', 'nullable', 'integer', 'min:1'],
+            'adjusted_unit_price' => ['required_without_all:quantity,price_tier,product_unit_id', 'nullable', 'numeric', 'min:0'],
+            'product_unit_id' => ['nullable', 'integer'], // تبديل وحدة السطر (بالمسودة بس)
             'currency' => ['nullable', Rule::enum(Currency::class)],
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],
             'reason' => ['nullable', 'string', 'max:255'], // سبب تعديل فاتورة نهائية (بينحفظ بسجلها)
@@ -29,8 +30,8 @@ class UpdateInvoiceItemRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'quantity.required_without_all' => 'أرسل quantity أو adjusted_unit_price أو price_tier.',
-            'adjusted_unit_price.required_without_all' => 'أرسل quantity أو adjusted_unit_price أو price_tier.',
+            'quantity.required_without_all' => 'أرسل quantity أو adjusted_unit_price أو price_tier أو product_unit_id.',
+            'adjusted_unit_price.required_without_all' => 'أرسل quantity أو adjusted_unit_price أو price_tier أو product_unit_id.',
         ];
     }
 
@@ -43,6 +44,7 @@ class UpdateInvoiceItemRequest extends FormRequest
             actorId: $this->user()->id,
             priceTier: PriceTier::tryFrom((string) $this->validated('price_tier')),
             reason: $this->validated('reason'),
+            productUnitId: $this->validated('product_unit_id') !== null ? (int) $this->validated('product_unit_id') : null,
         );
     }
 }

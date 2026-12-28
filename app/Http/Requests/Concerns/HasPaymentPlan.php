@@ -6,6 +6,7 @@ use App\DTOs\PaymentPlanData;
 use App\Enums\Currency;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentMode;
+use App\Support\BusinessTime;
 use Illuminate\Validation\Rule;
 
 trait HasPaymentPlan
@@ -18,7 +19,7 @@ trait HasPaymentPlan
             'paid_amount' => ['prohibited_if:payment_mode,debt', 'nullable', 'numeric'],
             'payment_currency' => ['nullable', Rule::enum(Currency::class)],
             'payment_method' => ['nullable', Rule::in(PaymentMethod::manualValues())],
-            'due_date' => ['nullable', 'date', 'after_or_equal:today'],
+            'due_date' => ['nullable', 'date', 'after_or_equal:'.BusinessTime::today()],
             'payment_note' => ['nullable', 'string', 'max:255'],
         ];
     }
@@ -27,7 +28,7 @@ trait HasPaymentPlan
     {
         return [
             'payment_mode.required' => 'حدد طريقة الدفع: full (كامل) أو debt (دين).',
-            'payment_mode.Illuminate\Validation\Rules\Enum' => 'عند البيع الدفع كامل (full) أو دين (debt) بس. الدفعة الجزئية بتتسجّل بعد البيع على الفاتورة.',
+            'payment_mode.Illuminate\Validation\Rules\Enum' => 'عند البيع يكون الدفع كاملاً (full) أو ديناً (debt) فقط. تُسجَّل الدفعة الجزئية على الفاتورة بعد البيع.',
             'paid_amount.prohibited_if' => 'لا يوجد مبلغ مدفوع في حالة الدين الكامل.',
             'due_date.after_or_equal' => 'تاريخ الاستحقاق لا يمكن أن يسبق اليوم.',
         ];

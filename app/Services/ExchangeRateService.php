@@ -6,6 +6,7 @@ use App\Contracts\Repositories\ExchangeRateRepositoryInterface;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
 use App\DTOs\SetExchangeRateData;
 use App\Models\ExchangeRate;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
 
@@ -26,6 +27,12 @@ class ExchangeRateService
     public function currentRate(): float
     {
         return $this->rates->currentRate();
+    }
+
+    /** السعر يلي كان ماشي بهاللحظة، أو null إذا ما كان في سعر لسا */
+    public function rateAt(CarbonInterface $at): ?float
+    {
+        return $this->rates->rateAt($at);
     }
 
     public function history(int $perPage = 10): LengthAwarePaginator

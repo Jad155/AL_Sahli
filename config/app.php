@@ -67,6 +67,15 @@ return [
 
     'timezone' => 'UTC',
 
+    // يوم الشغل ("اليوم"، فلاتر التاريخ، التقارير). الأوقات بالقاعدة بتضل UTC
+    'business_timezone' => env('BUSINESS_TIMEZONE', 'Asia/Damascus'),
+
+    // أول سوبر أدمن على سيرفر جديد (db:seed وقاعدة بلا مستخدمين). امسح كلمة السر من المتغيرات بعدها
+    'first_admin' => ['email' => env('ADMIN_EMAIL'), 'password' => env('ADMIN_PASSWORD')],
+
+    // آخر كلمات سر حسابات الفريق بـ UserSeeder (الاسم + هالقيمة). الريبو عام: القيمة بملف .env بس
+    'team_password_suffix' => env('TEAM_PASSWORD_SUFFIX'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

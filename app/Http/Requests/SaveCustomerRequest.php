@@ -31,7 +31,7 @@ class SaveCustomerRequest extends FormRequest
     {
         return [
             'name.required' => 'اسم الزبون مطلوب.',
-            'price_tier.Illuminate\Validation\Rules\Enum' => 'فئة السعر لازم تكون: first أو second.',
+            'price_tier.Illuminate\Validation\Rules\Enum' => 'فئة السعر يجب أن تكون first أو second.',
         ];
     }
 

@@ -89,7 +89,7 @@ class DatabaseBackupService
                 $actual[$table] = $connection->table($table)->count();
             }
             if ($actual !== $expected) {
-                throw new RuntimeException('عدد السطور بعد الاسترجاع مو مطابق للنسخة: '.json_encode(array_diff_assoc($actual, $expected)));
+                throw new RuntimeException('عدد السطور بعد الاسترجاع لا يطابق النسخة: '.json_encode(array_diff_assoc($actual, $expected)));
             }
 
             return $actual;
@@ -102,7 +102,7 @@ class DatabaseBackupService
     private function dump(Connection $connection, string $file): array
     {
         $pdo = $connection->getPdo();
-        $gz = gzopen($file, 'wb6') ?: throw new RuntimeException('ما قدرنا نفتح ملف مؤقت للنسخة.');
+        $gz = gzopen($file, 'wb6') ?: throw new RuntimeException('تعذّر فتح ملف مؤقت للنسخة.');
         $rows = [];
 
         // لقطة وحدة لكل الجداول: البيع بيكمّل عادي والنسخة بتضل متناسقة
@@ -158,7 +158,7 @@ class DatabaseBackupService
     private function write($gz, string $text): void
     {
         if (gzwrite($gz, $text) !== strlen($text)) {
-            throw new RuntimeException('ما قدرنا نكتب ملف النسخة (المساحة خلصانة؟).');
+            throw new RuntimeException('تعذّرت كتابة ملف النسخة، تحقق من المساحة المتاحة.');
         }
     }
 
@@ -171,7 +171,7 @@ class DatabaseBackupService
         }
 
         if (! $saved || $this->disk()->size($path) !== filesize($file)) {
-            throw new RuntimeException('ما انحفظت النسخة بمخزن النسخ الاحتياطي.');
+            throw new RuntimeException('لم تُحفظ النسخة في مخزن النسخ الاحتياطي.');
         }
     }
 
@@ -185,12 +185,12 @@ class DatabaseBackupService
 
         return str_starts_with($last, self::MANIFEST)
             ? json_decode(substr($last, strlen(self::MANIFEST)), true, flags: JSON_THROW_ON_ERROR)
-            : throw new RuntimeException('ملف النسخة ناقص أو معطوب، ما انعمل أي تغيير على القاعدة.');
+            : throw new RuntimeException('ملف النسخة ناقص أو معطوب، لم يتغير شيء في القاعدة.');
     }
 
     private function lines(string $file): \Generator
     {
-        $gz = gzopen($file, 'rb') ?: throw new RuntimeException('ما قدرنا نفتح ملف النسخة.');
+        $gz = gzopen($file, 'rb') ?: throw new RuntimeException('تعذّر فتح ملف النسخة.');
 
         try {
             while (($line = gzgets($gz)) !== false) {
@@ -210,14 +210,14 @@ class DatabaseBackupService
 
     private function temporaryFile(): string
     {
-        return tempnam(sys_get_temp_dir(), 'backup') ?: throw new RuntimeException('ما قدرنا نعمل ملف مؤقت.');
+        return tempnam(sys_get_temp_dir(), 'backup') ?: throw new RuntimeException('تعذّر إنشاء ملف مؤقت.');
     }
 
     private function mysql(Connection $connection): Connection
     {
         return in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)
             ? $connection
-            : throw new RuntimeException('النسخ الاحتياطي بيشتغل مع MySQL أو MariaDB بس.');
+            : throw new RuntimeException('النسخ الاحتياطي يعمل مع MySQL أو MariaDB فقط.');
     }
 
     private function disk(): Filesystem

@@ -3,6 +3,7 @@
 namespace App\DTOs;
 
 use App\Models\Product;
+use App\Models\ProductUnit;
 use Illuminate\Support\Collection;
 
 /** نتيجة البحث عن منتج بالصورة أو بالباركود */
@@ -24,6 +25,7 @@ final readonly class ProductMatch
         public ?string $barcodeRead = null,
         public ?string $reason = null,
         public array $candidateConfidences = [],
+        public ?ProductUnit $unit = null, // الوحدة صاحبة الباركود، null = ما انقرأ باركود أو المنتج بلا وحدات
     ) {}
 
     /**

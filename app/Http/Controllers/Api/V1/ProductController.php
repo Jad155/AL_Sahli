@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\BulkMoveProductsRequest;
 use App\Http\Requests\IdentifyProductRequest;
 use App\Http\Requests\ImportStockRequest;
+use App\Http\Requests\ProductListRequest;
 use App\Http\Requests\SaveProductRequest;
 use App\Http\Requests\SearchProductsRequest;
 use App\Http\Resources\ProductMatchResource;
@@ -18,7 +19,6 @@ use App\Models\Product;
 use App\Services\ProductLookupService;
 use App\Services\ProductService;
 use App\Services\StockImportService;
-use App\Http\Requests\ListRequest;
 use App\Support\ApiResponse;
 use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
@@ -30,14 +30,22 @@ class ProductController extends Controller
         private readonly ProductLookupService $lookup,
     ) {}
 
-    public function index(ListRequest $request): JsonResponse
+    /** شكل المنتج كامل دايماً (ProductResource)، مهما كان الفلتر */
+    public function index(ProductListRequest $request): JsonResponse
     {
-        return ApiResponse::paginated($this->service->list([
-            // الوركر بيشوف المنتجات الفعّالة بس
-            'active_only' => $request->user()->role === UserRole::Worker || $request->boolean('active_only'),
-        ] + $request->filters(
-            'search', 'category_id', 'category_key', 'manufacturer', 'low_stock', 'is_active', // category_key: human | labs | dental | ...
-        ), $this->perPage($request)), ProductResource::class);
+        return ApiResponse::paginated($this->service->list(
+            ['completion_reasons' => $request->completionReasons()] + $request->productFilters(),
+            $this->perPage($request)
+        ), ProductResource::class);
+    }
+
+    /** كم منتج بحاجة لإكمال، وكم واحد لكل سبب (على نفس الفلاتر المبعوتة) */
+    public function needsCompletionCounts(ProductListRequest $request): JsonResponse
+    {
+        return ApiResponse::success(
+            $this->service->needsCompletionCounts($request->productFilters(), $request->user()->role),
+            ApiResponse::MSG_FETCHED
+        );
     }
 
     /** بحث فوري أثناء الكتابة (اسم / رمز / باركود / شركة) - قائمة بدون صفحات */
@@ -59,7 +67,7 @@ class ProductController extends Controller
 
     public function byBarcode(string $barcode): JsonResponse
     {
-        return ApiResponse::success(ProductResource::make($this->service->findByBarcode($barcode)), ApiResponse::MSG_FETCHED);
+        return ApiResponse::success(ProductResource::scanned($this->service->findByBarcode($barcode)), ApiResponse::MSG_FETCHED);
     }
 
     /** البحث عن منتج بالصورة (ذكاء اصطناعي) أو بالباركود - لا يغيّر المخزون */
@@ -109,7 +117,7 @@ class ProductController extends Controller
         $file = $request->file('file');
         $result = $importer->import($file->getRealPath(), $file->getClientOriginalName(), $request->isDryRun(), $request->user()->id);
 
-        return ApiResponse::success($result, $result['dry_run'] ? 'معاينة بس، ما انحفظ شي.' : 'تم استيراد الكميات والتكلفة.');
+        return ApiResponse::success($result, $result['dry_run'] ? 'هذه معاينة فقط، ولم يُحفظ أي تغيير.' : 'تم استيراد الكميات والتكلفة.');
     }
 
     public function destroy(Product $product): JsonResponse

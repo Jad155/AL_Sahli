@@ -207,7 +207,7 @@ class MoneyTest extends ApiTestCase
 
         $this->actingAsUser($this->superAdmin());
         $from = now()->subYear()->toDateString();
-        $to = now()->toDateString();
+        $to = \App\Support\BusinessTime::today();
 
         foreach ([
             "/api/v1/products/{$product->id}", "/api/v1/products/search?q=".urlencode('منتج'), '/api/v1/products',

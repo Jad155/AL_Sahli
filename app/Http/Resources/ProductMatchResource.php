@@ -30,6 +30,7 @@ class ProductMatchResource extends JsonResource
             'barcode_read' => $match->barcodeRead,
             'reason' => $match->reason,
             'product' => $match->product ? ProductResource::make($match->product) : null,
+            'matched_unit' => $match->product ? ProductUnitResource::matched($match->product, $match->unit) : null, // وحدة الباركود المقروء
             'candidates' => ProductResource::collection($match->candidates),
             // كل المنتجات المحتملة مرتبة من الأقرب: اختار product_id وأضفه للفاتورة
             'matches' => array_map(fn (array $m, int $i) => [
@@ -40,7 +41,9 @@ class ProductMatchResource extends JsonResource
                 'manufacturer' => $m['product']->manufacturer,
                 'barcode' => $m['product']->barcode,
                 'category_key' => $m['product']->mainCategoryKey(),
+                ...$m['product']->mainCategoryInfo(),
                 'confidence' => round($m['confidence'], 3),
+                'units' => ProductUnitResource::ofProduct($m['product']),
                 'stock_quantity' => $m['product']->stock_quantity,
                 'prices' => $prices($m['product']),
                 'image_url' => app(ImageUploader::class)->url($m['product']->image_path),

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\BusinessTime;
 use App\Support\ErrorCode;
 use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\InvoiceRepositoryInterface;
@@ -21,6 +22,7 @@ use App\Enums\StockSource;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\InvoiceReturn;
+use App\Models\ProductUnit;
 use App\Support\Amount;
 use App\Support\MoneyRounding;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -83,8 +85,8 @@ class ReturnService
                         ErrorCode::RETURN_QUANTITY_EXCEEDED,
                         'items',
                         $available > 0
-                        ? "«{$item->product_name}»: الكمية المطلوبة {$requested[$item->id]} أكبر من الكمية المتاحة للإرجاع ({$available})."
-                        : "«{$item->product_name}»: تم إرجاع كامل الكمية المباعة مسبقاً."
+                        ? "«{$item->displayName()}»: الكمية المطلوبة {$requested[$item->id]} أكبر من الكمية المتاحة للإرجاع ({$available})."
+                        : "«{$item->displayName()}»: تم إرجاع كامل الكمية المباعة مسبقاً."
                     );
                 }
 
@@ -102,7 +104,7 @@ class ReturnService
 
             if (! $deferred && $invoice->returns()->where('deferred', true)->exists()) {
                 throw BusinessException::rule(
-                    ErrorCode::DEFERRED_RETURN_PENDING, 'settlement', 'في عناصر مرتجعة مؤجلة على هي الفاتورة: كمّل بـ settlement=deferred وبعدين طلّع الفاتورة الجديدة.'
+                    ErrorCode::DEFERRED_RETURN_PENDING, 'settlement', 'توجد أصناف مرتجعة مؤجلة على هذه الفاتورة. أكمل الإرجاع المؤجل ثم أصدر الفاتورة الجديدة.'
                 );
             }
 
@@ -128,7 +130,7 @@ class ReturnService
                 if ($data->settlement === ReturnSettlement::StoreCredit) {
                     if ($invoice->customer_id === null) {
                         throw BusinessException::rule(
-                            ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد يتطلب فاتورة مرتبطة بزبون. استخدم refund.'
+                            ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد يتطلب فاتورة مرتبطة بزبون. اختر إعادة المبلغ إلى الزبون.'
                         );
                     }
 
@@ -172,6 +174,8 @@ class ReturnService
                     'invoice_item_id' => $item->id,
                     'product_id' => $item->product_id,
                     'product_name' => $item->product_name,
+                    'unit_name' => $item->unit_name,
+                    'unit_factor' => $item->unit_factor,
                     'quantity' => $line->quantity,
                     'restocked' => $line->restock,
                     'real_unit_price_usd' => $item->real_unit_price_usd,
@@ -188,7 +192,7 @@ class ReturnService
                 if ($line->restock) {
                     $this->stock->apply(new StockChangeData(
                         productId: $item->product_id,
-                        quantity: $line->quantity,
+                        quantity: $item->baseQuantity($line->quantity),
                         type: StockMovementType::Return,
                         source: StockSource::Invoice,
                         userId: $data->processedBy,
@@ -252,7 +256,7 @@ class ReturnService
             $match = $this->lookup->byBarcode($barcode);
 
             $return = $this->create($invoice, $settings->withItems([
-                new ReturnItemData(null, $quantity, $restock, productId: $match->product->id),
+                new ReturnItemData(null, $quantity, $restock, barcode: $barcode),
             ]));
 
             return new ReturnScanOutcome(ReturnScanStatus::Returned, $match, $quantity, $return);
@@ -266,9 +270,12 @@ class ReturnService
         $productIds = $items->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $match = $this->lookup->byImage($image, $productIds);
 
-        if ($match->isConfident((float) config('returns.auto_confirm_confidence'))) {
+        // العلبة والقطعة من نفس المنتج سطرين: الصورة ما بتفرّق بينهم إلا إذا انقرأ الباركود
+        $lines = $match->product === null ? collect() : $this->linesOf($items, $match->product->id, $match->unit);
+
+        if ($lines->count() === 1 && $match->isConfident((float) config('returns.auto_confirm_confidence'))) {
             $return = $this->create($invoice, $settings->withItems([
-                new ReturnItemData(null, $quantity, $restock, productId: $match->product->id),
+                new ReturnItemData((int) $lines->first()->id, $quantity, $restock),
             ]));
 
             return new ReturnScanOutcome(ReturnScanStatus::Returned, $match, $quantity, $return);
@@ -302,13 +309,15 @@ class ReturnService
 
         $productId = $line->productId;
         $label = "رقم {$productId}";
+        $unit = null;
 
         if ($productId === null && $line->barcode !== null) {
-            $product = $this->products->findByBarcode($line->barcode)
+            $scanned = $this->products->findByBarcode($line->barcode)
                 ?? throw new BusinessException("لا يوجد منتج بالباركود {$line->barcode}.", ErrorCode::PRODUCT_NOT_FOUND, 404);
 
-            $productId = (int) $product->id;
-            $label = "«{$product->name}»";
+            $productId = (int) $scanned->product->id;
+            $unit = $scanned->unit;
+            $label = "«{$scanned->product->inUnit($unit)->name}»";
         }
 
         if ($productId === null) {
@@ -317,17 +326,35 @@ class ReturnService
             ]);
         }
 
-        return $items->first(fn (InvoiceItem $i) => (int) $i->product_id === $productId)
-            ?? throw BusinessException::rule(
-                ErrorCode::ITEM_NOT_IN_INVOICE, 'items', "المنتج {$label} غير موجود في هذه الفاتورة."
+        $lines = $this->linesOf($items, $productId, $unit);
+
+        if ($lines->count() > 1) {
+            throw BusinessException::rule(
+                ErrorCode::RETURN_LINE_AMBIGUOUS, 'items',
+                "المنتج «{$lines->first()->product_name}» موجود في هذه الفاتورة بأكثر من وحدة. اختر السطر المرتجع نفسه (invoice_item_id)."
             );
+        }
+
+        return $lines->first() ?? throw BusinessException::rule(
+            ErrorCode::ITEM_NOT_IN_INVOICE, 'items', "المنتج {$label} غير موجود في هذه الفاتورة."
+        );
+    }
+
+    /** سطور المنتج. مع وحدة (من الباركود): سطور هالوحدة بس، والأساسية هي كل سطر معامله 1 (حتى يلي انباع قبل تعريف الوحدات) */
+    private function linesOf(Collection $items, int $productId, ?ProductUnit $unit): Collection
+    {
+        return $items->filter(fn (InvoiceItem $i) => (int) $i->product_id === $productId && match (true) {
+            $unit === null => true,
+            $unit->is_base => $i->unit_factor === 1,
+            default => $i->product_unit_id === $unit->id,
+        })->values();
     }
 
     private function assertFinal(Invoice $invoice): void
     {
         if ($invoice->status === InvoiceStatus::Replaced) {
             throw BusinessException::rule(
-                ErrorCode::INVOICE_REPLACED, 'invoice', 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة، رجّع من الفاتورة الجديدة.'
+                ErrorCode::INVOICE_REPLACED, 'invoice', 'أُلغيت هذه الفاتورة وصدرت بدلاً منها فاتورة جديدة، سجّل المرتجع على الفاتورة الجديدة.'
             );
         }
 
@@ -342,7 +369,7 @@ class ReturnService
     private function assertWithinWindow(Invoice $invoice, CreateReturnData $data): bool
     {
         $days = (int) config('returns.window_days');
-        $deadline = $invoice->finalized_at->copy()->addDays($days)->endOfDay();
+        $deadline = $invoice->finalized_at->copy()->setTimezone(BusinessTime::timezone())->addDays($days)->endOfDay();
 
         if (now()->lte($deadline)) {
             return false;
@@ -351,7 +378,7 @@ class ReturnService
         if ($data->overrideWindow) {
             if (! $data->canOverrideWindow) {
                 throw new BusinessException(
-                    'تجاوز مدة الإرجاع متاح للسوبر أدمن فقط.',
+                    'تجاوز مدة الإرجاع متاح للمدير العام فقط.',
                     ErrorCode::RETURN_WINDOW_CLOSED,
                 );
             }

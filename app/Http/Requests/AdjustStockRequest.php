@@ -29,7 +29,7 @@ class AdjustStockRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'quantity.gt' => 'كمية الشراء أو المرتجع يجب أن تكون موجبة. استخدم adjustment للنقصان.',
+            'quantity.gt' => 'كمية الشراء أو المرتجع يجب أن تكون موجبة. لإنقاص الكمية استخدم التعديل اليدوي (adjustment).',
             'quantity.not_in' => 'الكمية لا يمكن أن تكون صفراً.',
         ];
     }

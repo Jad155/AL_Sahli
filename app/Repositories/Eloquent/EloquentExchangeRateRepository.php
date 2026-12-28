@@ -4,6 +4,7 @@ namespace App\Repositories\Eloquent;
 
 use App\Contracts\Repositories\ExchangeRateRepositoryInterface;
 use App\Models\ExchangeRate;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class EloquentExchangeRateRepository implements ExchangeRateRepositoryInterface
@@ -13,6 +14,13 @@ class EloquentExchangeRateRepository implements ExchangeRateRepositoryInterface
         $rate = ExchangeRate::query()->latest('id')->value('usd_to_syp');
 
         return (float) ($rate ?? config('pricing.default_usd_to_syp'));
+    }
+
+    public function rateAt(CarbonInterface $at): ?float
+    {
+        $rate = ExchangeRate::query()->where('created_at', '<=', $at)->latest('id')->value('usd_to_syp');
+
+        return $rate === null ? null : (float) $rate;
     }
 
     public function history(int $perPage = 10): LengthAwarePaginator

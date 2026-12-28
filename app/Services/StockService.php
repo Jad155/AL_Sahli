@@ -29,11 +29,13 @@ class StockService
             $product = $this->products->findForUpdate($data->productId);
 
             if ($product->stock_quantity + $data->quantity < 0) {
+                $available = trim("{$product->stock_quantity} {$product->baseUnit()?->unit->name}");
+
                 throw new BusinessException(
-                    "المخزون غير كافٍ للمنتج «{$product->name}» (المتاح: {$product->stock_quantity}).",
+                    "المخزون غير كافٍ للمنتج «{$product->name}» (المتاح: {$available}).",
                     ErrorCode::INSUFFICIENT_STOCK,
                     422,
-                    ['quantity' => ["المتاح: {$product->stock_quantity}"]],
+                    ['quantity' => ["المتاح: {$available}"]],
                 );
             }
 

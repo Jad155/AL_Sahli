@@ -26,8 +26,8 @@ class BulkMoveProductsRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'product_ids.required' => 'اختار منتج واحد عالأقل.',
-            'product_ids.max' => 'أقصى عدد 2000 منتج بالمرة.',
+            'product_ids.required' => 'اختر منتجاً واحداً على الأقل.',
+            'product_ids.max' => 'الحد الأقصى 2000 منتج في المرة الواحدة.',
             'category_id.exists' => 'الفئة غير موجودة.',
         ];
     }
@@ -42,7 +42,7 @@ class BulkMoveProductsRequest extends FormRequest
 
             $unknown = array_diff($this->productIds(), Product::query()->whereIn('id', $this->productIds())->pluck('id')->all());
             if ($unknown !== []) {
-                $validator->errors()->add('product_ids', 'منتجات مو موجودة: '.implode('، ', array_slice($unknown, 0, 20)));
+                $validator->errors()->add('product_ids', 'منتجات غير موجودة: '.implode('، ', array_slice($unknown, 0, 20)));
             }
         }];
     }

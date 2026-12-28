@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Models\Invoice;
+use App\Support\BusinessTime;
 use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Route;
 
@@ -20,7 +21,7 @@ class DailySalesTest extends ApiTestCase
         Invoice::whereKey($old->id)->update(['finalized_at' => $yesterday]);
 
         $all = $this->actingAsUser($this->admin())->getJson('/api/v1/reports/daily-sales')->assertOk()
-            ->assertJsonPath('data.date', now()->toDateString())
+            ->assertJsonPath('data.date', BusinessTime::today())
             ->assertJsonPath('data.scope', 'all')
             ->assertJsonPath('data.total', ['invoices_count' => 2, 'units_sold' => 3, 'revenue' => ['usd' => 30.0, 'syp' => 4500]]);
         $this->assertCount(2, $all->json('data.sellers'));
@@ -32,7 +33,7 @@ class DailySalesTest extends ApiTestCase
             ->assertJsonPath('data.total.revenue.usd', 10.0)
             ->assertJsonCount(1, 'data.sellers')
             ->assertJsonPath('data.sellers.0.seller_id', $this->worker()->id);
-        $this->getJson('/api/v1/reports/daily-sales?date='.$yesterday->toDateString())->assertJsonPath('data.total.units_sold', 4);
+        $this->getJson('/api/v1/reports/daily-sales?date='.BusinessTime::date($yesterday))->assertJsonPath('data.total.units_sold', 4);
         $this->assertEnvelope($this->getJson('/api/v1/reports/daily-sales?date=abc'), false, 422, 'validation_failed');
     }
 
@@ -71,11 +72,14 @@ class DailySalesTest extends ApiTestCase
         Env::getRepository()->clear('CORS_ALLOWED_ORIGINS');
         config(['cors' => require config_path('cors.php')]);
 
-        foreach (['https://dental-admin.pages.dev', 'http://localhost:5173'] as $origin) {
+        foreach (['https://dental-admin-du0.pages.dev', 'http://localhost:5173'] as $origin) {
             $this->options('/api/v1/auth/login', [], ['Origin' => $origin, 'Access-Control-Request-Method' => 'POST'])
                 ->assertHeader('Access-Control-Allow-Origin', $origin);
         }
-        $this->options('/api/v1/auth/login', [], ['Origin' => 'https://evil.example', 'Access-Control-Request-Method' => 'POST'])
-            ->assertHeaderMissing('Access-Control-Allow-Origin');
+        // dental-admin.pages.dev مو إلنا (لحدا تاني على Cloudflare)
+        foreach (['https://dental-admin.pages.dev', 'https://evil.example'] as $origin) {
+            $this->options('/api/v1/auth/login', [], ['Origin' => $origin, 'Access-Control-Request-Method' => 'POST'])
+                ->assertHeaderMissing('Access-Control-Allow-Origin');
+        }
     }
 }

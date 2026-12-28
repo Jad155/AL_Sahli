@@ -5,6 +5,7 @@ namespace App\Repositories\Eloquent;
 use App\Contracts\Repositories\PurchaseInvoiceRepositoryInterface;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseInvoiceItem;
+use App\Support\BusinessTime;
 use App\Support\CategoryScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Str;
@@ -37,7 +38,7 @@ class EloquentPurchaseInvoiceRepository implements PurchaseInvoiceRepositoryInte
         $purchase = PurchaseInvoice::create($attributes + ['purchase_number' => 'TMP-'.Str::uuid()]);
 
         $purchase->update([
-            'purchase_number' => sprintf('PUR-%s-%05d', now()->format('Ym'), $purchase->id),
+            'purchase_number' => sprintf('PUR-%s-%05d', BusinessTime::now()->format('Ym'), $purchase->id),
         ]);
 
         return $purchase;

@@ -4,6 +4,7 @@ namespace App\Repositories\Eloquent;
 
 use App\Contracts\Repositories\StockMovementRepositoryInterface;
 use App\Models\StockMovement;
+use App\Support\BusinessTime;
 use App\Support\CategoryScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
@@ -22,8 +23,7 @@ class EloquentStockMovementRepository implements StockMovementRepositoryInterfac
             ->when($filters['user_id'] ?? null, fn ($q, $v) => $q->where('user_id', $v))
             ->when($filters['type'] ?? null, fn ($q, $v) => $q->where('type', $v))
             ->when($filters['category_ids'] ?? null, fn ($q, $ids) => CategoryScope::products($q, $ids))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'created_at', $filters))
             ->latest('id')
             ->paginate($perPage);
     }

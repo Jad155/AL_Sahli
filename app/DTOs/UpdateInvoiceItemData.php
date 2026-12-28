@@ -14,5 +14,6 @@ final readonly class UpdateInvoiceItemData
         public int $actorId,
         public ?PriceTier $priceTier = null,
         public ?string $reason = null,
+        public ?int $productUnitId = null,
     ) {}
 }

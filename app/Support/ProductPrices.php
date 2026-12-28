@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Enums\Currency;
 use App\Enums\PriceTier;
 use App\Models\Product;
+use App\Models\ProductUnit;
 
 /**
  * أعمدة سعر المنتج. كل منتج مسعّر بعملة وحدة (price_currency) وسعره محفوظ فيها بس:
@@ -28,6 +29,21 @@ final class ProductPrices
             foreach (Currency::cases() as $column) {
                 $columns[$tier->priceColumn($column)] = $column === $priced ? self::convert($amount, $currency, $priced, $rate) : null;
             }
+        }
+
+        return $columns;
+    }
+
+    /** أسعار وحدة بعد ما تغيّرت عملة المنتج */
+    public static function converted(ProductUnit $unit, Currency $to, float $rate): array
+    {
+        $from = $to === Currency::Usd ? Currency::Syp : Currency::Usd;
+        $columns = [];
+
+        foreach (PriceTier::cases() as $tier) {
+            $stored = $unit->{$tier->priceColumn($from)};
+            $columns[$tier->priceColumn($to)] = self::convert($stored === null ? null : (float) $stored, $from, $to, $rate);
+            $columns[$tier->priceColumn($from)] = null;
         }
 
         return $columns;

@@ -4,6 +4,8 @@ namespace Tests\Feature\Api;
 
 use App\Models\StockMovement;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\MakesXlsx;
 
@@ -35,6 +37,21 @@ class StockImportTest extends ApiTestCase
             'quantity_before' => 5, 'quantity_after' => 12, 'cost_before' => null, 'cost_after' => 1.25,
         ], $r->json('data.changes.0'));
         $this->assertSame([5, null], [$a->fresh()->stock_quantity, $a->fresh()->cost_price_usd]);
+    }
+
+    /** المعاينة: ولا سطر بأي جدول بيتغير (منقارن القاعدة كلها قبل وبعد) */
+    public function test_preview_leaves_the_whole_database_as_it_was(): void
+    {
+        $products = [$this->testProduct(), $this->testProduct(['cost_price_usd' => null])];
+        $this->actingAsUser($this->superAdmin());
+        $snapshot = fn () => collect(Schema::getTableListing(schemaQualified: false))
+            ->mapWithKeys(fn (string $table) => [$table => DB::table($table)->get()->toJson()])->all();
+        $before = $snapshot();
+
+        $this->import([[$products[0]->product_code, 1, 9], [$products[1]->product_code, 0, 3]])
+            ->assertOk()->assertJsonPath('data.summary.quantity_changed', 2);
+
+        $this->assertSame($before, $snapshot());
     }
 
     public function test_import_sets_the_quantity_through_stock_movements(): void

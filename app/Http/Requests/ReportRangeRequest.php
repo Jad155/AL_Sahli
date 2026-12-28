@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\BusinessTime;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -24,15 +25,17 @@ class ReportRangeRequest extends FormRequest
         ];
     }
 
-    /** الافتراضي: آخر 30 يوماً */
+    /** أول لحظة من اليوم بتوقيت دمشق (محوّلة لـ UTC). الافتراضي: آخر 30 يوماً */
     public function from(): CarbonInterface
     {
-        return $this->date('from')?->startOfDay() ?? now()->subDays(29)->startOfDay();
+        return $this->filled('from')
+            ? BusinessTime::startOfDay($this->validated('from'))
+            : BusinessTime::startOfDay()->subDays(29);
     }
 
     public function to(): CarbonInterface
     {
-        return $this->date('to')?->endOfDay() ?? now()->endOfDay();
+        return BusinessTime::endOfDay($this->filled('to') ? $this->validated('to') : null);
     }
 
     public function group(): string

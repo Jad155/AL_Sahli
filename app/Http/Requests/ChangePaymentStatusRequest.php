@@ -34,7 +34,7 @@ class ChangePaymentStatusRequest extends FormRequest
     {
         return [
             'payment_status.required' => 'حدد حالة الدفع: paid (مدفوعة) أو unpaid (دين).',
-            'payment_status.in' => 'حالة الدفع لازم تكون: paid (مدفوعة) أو unpaid (دين).',
+            'payment_status.in' => 'حالة الدفع يجب أن تكون: paid (مدفوعة) أو unpaid (دين).',
         ];
     }
 
@@ -55,6 +55,6 @@ class ChangePaymentStatusRequest extends FormRequest
 
     public function reason(): string
     {
-        return $this->validated('reason') ?? 'تغيير حالة الفاتورة لدين';
+        return $this->validated('reason') ?? 'تغيير حالة الفاتورة إلى دين';
     }
 }

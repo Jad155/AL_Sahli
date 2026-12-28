@@ -16,12 +16,12 @@ final class XlsxReader
     public static function rows(string $path, ?string $sheet = null): array
     {
         if (! class_exists(ZipArchive::class)) {
-            throw new RuntimeException('إضافة zip مو مفعّلة بـ PHP: افتح php.ini وشيل الفاصلة المنقوطة من قدام extension=zip');
+            throw new RuntimeException('إضافة zip غير مفعّلة في PHP: افتح php.ini واحذف الفاصلة المنقوطة قبل extension=zip');
         }
 
         $zip = new ZipArchive;
         if (! is_file($path) || $zip->open($path, ZipArchive::RDONLY) !== true) {
-            throw new RuntimeException("ما قدرت افتح الملف: {$path}");
+            throw new RuntimeException("تعذّر فتح الملف: {$path}");
         }
 
         try {
@@ -101,7 +101,7 @@ final class XlsxReader
             }
         }
 
-        throw new RuntimeException("ما في ورقة اسمها «{$name}» بالملف.");
+        throw new RuntimeException("لا توجد ورقة باسم «{$name}» في الملف.");
     }
 
     private static function xml(ZipArchive $zip, string $entry): SimpleXMLElement

@@ -6,6 +6,7 @@ use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
 use App\Models\Product;
+use App\Support\BusinessTime;
 use App\Support\MoneyRounding;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * التقارير تُبنى على "سطور" موحّدة: سطور البيع (موجبة بتاريخ إنهاء الفاتورة)
  * وسطور المرتجع (سالبة بتاريخ المرتجع). المرتجع التالف (restocked=0) يعكس الإيراد ولا يعكس التكلفة.
+ * qty = الكمية بوحدة السطر، والسعر والتكلفة المحفوظين هنن للوحدة نفسها. عدد القطع = qty × factor.
  * المبالغ بالليرة السورية تُحسب بسعر صرف كل فاتورة وقت إنشائها.
  */
 class EloquentReportRepository implements ReportRepositoryInterface
@@ -54,7 +56,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
         };
 
         return $this->linesQuery($from, $to)
-            ->selectRaw('DATE(l.event_at) AS period, '.$this->aggregates())
+            ->selectRaw(BusinessTime::sqlDate('l.event_at', DB::getDriverName()).' AS period, '.$this->aggregates())
             ->groupBy('period')
             ->orderBy('period')
             ->get()
@@ -281,7 +283,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
 
     public function debtAging(array $filters, int $perPage): array
     {
-        $bounds = array_map(fn (int $days) => today()->subDays($days)->toDateTimeString(), [30, 60, 90]);
+        $bounds = array_map(fn (int $days) => BusinessTime::startOfDay()->subDays($days)->toDateTimeString(), [30, 60, 90]);
         $due = ['usd' => 'invoices.adjusted_total_usd - invoices.paid_usd', 'syp' => 'invoices.adjusted_total_syp - invoices.paid_syp'];
         $buckets = [
             '0_30' => ['invoices.finalized_at >= ?', [$bounds[0]]],
@@ -368,15 +370,14 @@ class EloquentReportRepository implements ReportRepositoryInterface
             ->whereIn('invoices.payment_status', ($filters['status'] ?? null) ? [$filters['status']] : ['unpaid', 'partial'])
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('invoices.customer_id', $v))
             ->when($filters['seller_id'] ?? null, fn ($q, $v) => $q->where('invoices.seller_id', $v))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '<=', $v))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'invoices.finalized_at', $filters))
             ->when($filters['customer_name'] ?? null, fn ($q, $term) => $q->whereHas(
                 'customer',
                 fn ($c) => $c->where(fn ($w) => $w->where('name', 'like', "%{$term}%")->orWhere('shop_name', 'like', "%{$term}%"))
             ))
             ->when($filters['overdue'] ?? false, fn ($q) => $q
                 ->whereNotNull('invoices.due_date')
-                ->whereDate('invoices.due_date', '<', today()));
+                ->whereDate('invoices.due_date', '<', BusinessTime::today()));
     }
 
     /** السطور الموحّدة (بيع + مرتجع) ضمن الفترة، باسم مستعار l */
@@ -394,6 +395,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
                 invoice_items.product_id AS product_id,
                 invoice_items.product_name AS product_name,
                 invoice_items.quantity AS qty,
+                invoice_items.unit_factor AS factor,
                 invoice_items.quantity AS cost_qty,
                 invoice_items.adjusted_unit_price_usd AS adjusted_price,
                 invoice_items.real_unit_price_usd AS real_price,
@@ -418,6 +420,7 @@ class EloquentReportRepository implements ReportRepositoryInterface
                 invoice_return_items.product_id AS product_id,
                 invoice_return_items.product_name AS product_name,
                 -invoice_return_items.quantity AS qty,
+                invoice_return_items.unit_factor AS factor,
                 CASE WHEN invoice_return_items.restocked = 1 THEN -invoice_return_items.quantity ELSE 0 END AS cost_qty,
                 invoice_return_items.adjusted_unit_price_usd AS adjusted_price,
                 invoice_return_items.real_unit_price_usd AS real_price,
@@ -436,8 +439,8 @@ class EloquentReportRepository implements ReportRepositoryInterface
     private function aggregates(): string
     {
         return "COUNT(DISTINCT CASE WHEN l.kind = 'sale' THEN l.invoice_id END) AS invoices_count,
-            COALESCE(SUM(l.qty), 0) AS units,
-            COALESCE(SUM(CASE WHEN l.cost_price IS NULL THEN l.qty ELSE 0 END), 0) AS units_without_cost,
+            COALESCE(SUM(l.qty * l.factor), 0) AS units,
+            COALESCE(SUM(CASE WHEN l.cost_price IS NULL THEN l.qty * l.factor ELSE 0 END), 0) AS units_without_cost,
             COALESCE(SUM(l.qty * l.adjusted_price), 0) AS adjusted_usd,
             COALESCE(SUM(l.qty * l.real_price), 0) AS real_usd,
             COALESCE(SUM(l.cost_qty * l.cost_price), 0) AS cost_usd,

@@ -27,7 +27,7 @@ class EnsureDraftUsable
             $this->invoices->assertDraftUsable($invoice);
 
             if ($only === 'draft' && $invoice->status !== InvoiceStatus::Draft) {
-                throw new BusinessException('هي الفاتورة مو مسودة.', ErrorCode::DRAFT_NOT_FOUND, 404);
+                throw new BusinessException('هذه الفاتورة ليست مسودة.', ErrorCode::DRAFT_NOT_FOUND, 404);
             }
         }
 

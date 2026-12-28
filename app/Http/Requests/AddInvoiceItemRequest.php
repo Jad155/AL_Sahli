@@ -23,6 +23,7 @@ class AddInvoiceItemRequest extends FormRequest
                 Rule::exists('products', 'id')->whereNull('deleted_at'),
             ],
             'barcode' => ['required_without:product_id', 'nullable', 'string', 'max:64'],
+            'product_unit_id' => ['nullable', 'integer'], // من units المنتج، والافتراضي الوحدة الأساسية (أو وحدة الباركود)
             'quantity' => ['nullable', 'integer', 'min:1'],
             'adjusted_unit_price' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', Rule::enum(Currency::class)],
@@ -51,6 +52,7 @@ class AddInvoiceItemRequest extends FormRequest
             actorId: $this->user()->id,
             priceTier: PriceTier::tryFrom((string) $this->validated('price_tier')),
             reason: $this->validated('reason'),
+            productUnitId: $this->validated('product_unit_id') !== null ? (int) $this->validated('product_unit_id') : null,
         );
     }
 }

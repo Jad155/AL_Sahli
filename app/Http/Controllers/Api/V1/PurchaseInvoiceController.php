@@ -36,7 +36,7 @@ class PurchaseInvoiceController extends Controller
     {
         return ApiResponse::success(
             PurchaseInvoiceResource::make($this->service->create($request->toDto())),
-            'تم إدخال فاتورة الشراء وزاد المخزون.',
+            'تم إدخال فاتورة الشراء وزيادة المخزون.',
             201,
         );
     }
@@ -45,7 +45,7 @@ class PurchaseInvoiceController extends Controller
     {
         return ApiResponse::success(
             PurchaseInvoiceResource::make($this->service->cancel($purchase, $request->user()->id, $request->validated('reason'))),
-            'تم إلغاء فاتورة الشراء ونقص المخزون.',
+            'تم إلغاء فاتورة الشراء وإنقاص المخزون.',
         );
     }
 }

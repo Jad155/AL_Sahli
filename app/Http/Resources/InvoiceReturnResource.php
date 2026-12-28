@@ -55,6 +55,7 @@ class InvoiceReturnResource extends JsonResource
                     'product_id' => $i->product_id,
                     'product_name' => $i->product_name,
                     'quantity' => $i->quantity,
+                    ...$i->unitFields(),
                     'restocked' => $i->restocked,
                     'unit_price' => $money($i->adjusted_unit_price_usd, $i->adjusted_unit_price_syp),
                     'line_total' => $money(

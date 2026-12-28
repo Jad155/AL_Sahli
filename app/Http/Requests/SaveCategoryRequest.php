@@ -31,8 +31,8 @@ class SaveCategoryRequest extends FormRequest
     {
         return [
             'name.required' => 'اسم الفئة مطلوب.',
-            'first_price_label.required_with' => 'اكتب اسم السعر الأول كمان.',
-            'second_price_label.required_with' => 'اكتب اسم السعر الثاني كمان.',
+            'first_price_label.required_with' => 'أدخل اسمَي السعرين معاً.',
+            'second_price_label.required_with' => 'أدخل اسمَي السعرين معاً.',
             'parent_id.exists' => 'الفئة الرئيسية غير موجودة.',
         ];
     }

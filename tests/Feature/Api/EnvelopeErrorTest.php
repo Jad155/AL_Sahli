@@ -94,7 +94,7 @@ class EnvelopeErrorTest extends ApiTestCase
 
         $this->assertEnvelope(
             $this->actingAsUser($this->superAdmin())->getJson('/api/v1/invoices/number/INV-NOPE'), false, 404, 'not_found'
-        )->assertJsonPath('message', 'لا يوجد فاتورة بهالرقم.');
+        )->assertJsonPath('message', 'لا توجد فاتورة بهذا الرقم.');
 
         $this->assertEnvelope(
             $this->getJson('/api/v1/this-route-does-not-exist'), false, 404, 'not_found'

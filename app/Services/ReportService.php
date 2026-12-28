@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
 use App\Support\MoneyRounding;
+use App\Support\MoneyText;
 use App\Support\UsdAmount;
 use App\Contracts\Repositories\ReportRepositoryInterface;
 use App\Models\Invoice;
@@ -26,10 +28,10 @@ class ReportService
     {
         return [
             'exchange_rate' => $this->exchangeRate(),
-            'today' => $this->summarize($this->reports->salesTotals(now()->startOfDay(), now()->endOfDay())),
+            'today' => $this->summarize($this->reports->salesTotals(BusinessTime::startOfDay(), BusinessTime::endOfDay())),
             'period' => [
-                'from' => $from->toDateString(),
-                'to' => $to->toDateString(),
+                'from' => BusinessTime::date($from),
+                'to' => BusinessTime::date($to),
             ] + $this->summarize($this->reports->salesTotals($from, $to)),
             'returns' => $this->returnsSummary($from, $to),
             'inventory' => $this->inventory(),
@@ -113,11 +115,7 @@ class ReportService
                 'total' => $this->money($s['total_usd'], $s['total_syp']),
                 'paid' => $this->money($s['paid_usd'], $s['paid_syp']),
                 'remaining' => $this->money($s['remaining_usd'], $s['remaining_syp']),
-                'summary' => sprintf(
-                    'مدفوع %s من %s $ (%s من %s ل.س)',
-                    $this->num($s['paid_usd']), $this->num($s['total_usd']),
-                    $this->num($s['paid_syp']), $this->num($s['total_syp'])
-                ),
+                'summary' => MoneyText::paidOf($s['paid_usd'], $s['total_usd'], $s['paid_syp'], $s['total_syp']),
             ],
             'invoices' => $this->paginated(
                 $this->reports->debtInvoices($filters, $perPage)->through(fn (Invoice $i) => $this->debtRow($i))
@@ -147,11 +145,7 @@ class ReportService
             'total' => $this->money((float) $r->total_usd, (float) $r->total_syp),
             'paid' => $this->money((float) $r->paid_usd, (float) $r->paid_syp),
             'remaining' => $this->money((float) $r->remaining_usd, (float) $r->remaining_syp),
-            'summary' => sprintf(
-                'دافع %s من %s $ (%s من %s ل.س)',
-                $this->num((float) $r->paid_usd), $this->num((float) $r->total_usd),
-                $this->num((float) $r->paid_syp), $this->num((float) $r->total_syp)
-            ),
+            'summary' => MoneyText::paidOf((float) $r->paid_usd, (float) $r->total_usd, (float) $r->paid_syp, (float) $r->total_syp),
             'oldest_invoice_at' => $r->oldest_invoice_at,
         ]);
     }
@@ -182,11 +176,11 @@ class ReportService
     public function debtAging(array $filters, int $perPage): array
     {
         ['total' => $total, 'customers' => $customers] = $this->reports->debtAging($filters, $perPage);
-        $labels = ['0_30' => 'لحد 30 يوم', '31_60' => 'من 31 لـ 60 يوم', '61_90' => 'من 61 لـ 90 يوم', 'over_90' => 'أكتر من 90 يوم'];
+        $labels = ['0_30' => 'حتى 30 يوماً', '31_60' => 'من 31 إلى 60 يوماً', '61_90' => 'من 61 إلى 90 يوماً', 'over_90' => 'أكثر من 90 يوماً'];
         $debt = fn (object $row, string $bucket) => $this->money((float) $row->{"usd_{$bucket}"}, (float) $row->{"syp_{$bucket}"});
 
         return [
-            'as_of' => today()->toDateString(),
+            'as_of' => BusinessTime::today(),
             'invoices_count' => (int) $total->invoices_count,
             'total' => $this->money((float) $total->total_usd, (float) $total->total_syp),
             'buckets' => array_map(fn (string $bucket) => [
@@ -194,6 +188,10 @@ class ReportService
                 'label' => $labels[$bucket],
                 'invoices_count' => (int) $total->{"count_{$bucket}"},
                 'debt' => $debt($total, $bucket),
+                // حصته من كل الديون (بالدولار)
+                'share_percent' => (float) $total->total_usd > 0
+                    ? round((float) $total->{"usd_{$bucket}"} / (float) $total->total_usd * 100, 2)
+                    : 0.0,
             ], array_keys($labels)),
             'customers' => $this->paginated($customers->through(fn (object $row) => [
                 'customer' => ['id' => (int) $row->customer_id, 'name' => $row->name, 'shop_name' => $row->shop_name, 'phone' => $row->phone],
@@ -224,8 +222,8 @@ class ReportService
         $excluded = $this->reports->salesWithoutCost($from, $to);
 
         return [
-            'from' => $from->toDateString(),
-            'to' => $to->toDateString(),
+            'from' => BusinessTime::date($from),
+            'to' => BusinessTime::date($to),
             // بس المبيعات يلي تكلفتها معروفة، والباقي بـ excluded_without_cost
             'total' => $this->summarize($this->reports->salesTotals($from, $to, knownCostOnly: true)),
             'by_category' => array_map($this->categoryRow(...), $this->reports->categoryTotals($from, $to, knownCostOnly: true)),
@@ -253,10 +251,10 @@ class ReportService
     }
 
     /** مبيعات يوم واحد بدون تكلفة ولا ربح: الأدمن بيشوف كل البياعين، والوركر مبيعاته بس */
-    public function dailySales(CarbonInterface $day, User $viewer): array
+    public function dailySales(CarbonInterface $dayStart, User $viewer): array
     {
         $all = $viewer->role->canViewAllInvoices();
-        $rows = $this->reports->sellers($day->copy()->startOfDay(), $day->copy()->endOfDay(), $all ? null : $viewer->id);
+        $rows = $this->reports->sellers($dayStart, $dayStart->copy()->addDay()->subSecond(), $all ? null : $viewer->id);
         usort($rows, fn (array $a, array $b) => $b['adjusted_usd'] <=> $a['adjusted_usd']);
 
         $sales = fn (array $rows) => [
@@ -269,7 +267,7 @@ class ReportService
         ];
 
         return [
-            'date' => $day->toDateString(),
+            'date' => BusinessTime::date($dayStart),
             'scope' => $all ? 'all' : 'own',
             'total' => $sales($rows),
             'sellers' => array_map(
@@ -301,19 +299,11 @@ class ReportService
             'total' => $this->money($total, $totalSyp),
             'paid' => $this->money($paid, $paidSyp),
             'remaining' => $this->money($due->usd, $due->syp),
-            'summary' => sprintf(
-                'دفع %s من %s $ (%s من %s ل.س)',
-                $this->num($paid), $this->num($total), $this->num($paidSyp), $this->num($totalSyp)
-            ),
+            'summary' => MoneyText::paidOf($paid, $total, $paidSyp, $totalSyp),
             'due_date' => $i->due_date?->toDateString(),
-            'is_overdue' => $i->due_date !== null && $i->due_date->lt(today()),
+            'is_overdue' => $i->due_date !== null && $i->due_date->toDateString() < BusinessTime::today(),
             'finalized_at' => $i->finalized_at?->toIso8601String(),
         ];
-    }
-
-    private function num(float $value): string
-    {
-        return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.');
     }
 
     public function inventory(): array
@@ -352,10 +342,13 @@ class ReportService
     private function exchangeRate(): array
     {
         $latest = $this->rates->history(1)->first();
+        $current = $this->rates->currentRate();
+        $before = $this->rates->rateAt(now()->subDays(30));
 
-        
         return [
-            'usd_to_syp' => $this->rates->currentRate(),
+            'usd_to_syp' => $current,
+            // الفرق عن السعر يلي كان ماشي قبل 30 يوم (موجب = الدولار غلي). null = ما كان في سعر وقتها
+            'change_30d' => $before === null ? null : round($current - $before, 2),
             'set_at' => $latest?->created_at->toIso8601String(),
             'set_by' => $latest?->setBy?->name,
         ];

@@ -6,6 +6,7 @@ use App\Contracts\Repositories\InvoiceReturnRepositoryInterface;
 use App\Models\Invoice;
 use App\Models\InvoiceReturn;
 use App\Models\InvoiceReturnItem;
+use App\Support\BusinessTime;
 use App\Support\CategoryScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -18,7 +19,7 @@ class EloquentInvoiceReturnRepository implements InvoiceReturnRepositoryInterfac
         $return = InvoiceReturn::create($attributes + ['return_number' => 'TMP-'.Str::uuid()]);
 
         $return->update([
-            'return_number' => sprintf('RET-%s-%05d', now()->format('Ym'), $return->id),
+            'return_number' => sprintf('RET-%s-%05d', BusinessTime::now()->format('Ym'), $return->id),
         ]);
 
         return $return;
@@ -44,8 +45,7 @@ class EloquentInvoiceReturnRepository implements InvoiceReturnRepositoryInterfac
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
             ->when($filters['processed_by'] ?? null, fn ($q, $v) => $q->where('processed_by', $v))
             ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereHas('items', fn ($i) => CategoryScope::products($i, $ids)))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('returned_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('returned_at', '<=', $v))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'returned_at', $filters))
             ->latest('returned_at')
             ->latest('id')
             ->paginate($perPage);

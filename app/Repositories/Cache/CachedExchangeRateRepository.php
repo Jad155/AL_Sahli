@@ -4,6 +4,7 @@ namespace App\Repositories\Cache;
 
 use App\Contracts\Repositories\ExchangeRateRepositoryInterface;
 use App\Models\ExchangeRate;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
@@ -30,6 +31,11 @@ class CachedExchangeRateRepository implements ExchangeRateRepositoryInterface
             $this->ttl,
             fn () => $this->inner->currentRate()
         );
+    }
+
+    public function rateAt(CarbonInterface $at): ?float
+    {
+        return $this->inner->rateAt($at);
     }
 
     public function history(int $perPage = 10): LengthAwarePaginator

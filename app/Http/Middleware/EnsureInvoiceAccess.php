@@ -23,7 +23,7 @@ class EnsureInvoiceAccess
             abort_unless(
                 (int) $invoice->seller_id === (int) $user->id,
                 403,
-                'هي الفاتورة مو إلك، بتقدر تشوف بس الفواتير يلي بعتها.'
+                'هذه الفاتورة ليست لك، يمكنك عرض الفواتير التي بعتها فقط.'
             );
         }
 

@@ -32,7 +32,7 @@ class ExchangeRateController extends Controller
 
         return ApiResponse::success(
             ExchangeRateResource::make($rate->load('setBy')),
-            "تم تحديث سعر الصرف. كل أسعار المنتجات صارت بالسعر الجديد، وتحدّثت {$drafts} فاتورة مسودة. الفواتير النهائية بتحتفظ بسعرها.",
+            "تم تحديث سعر الصرف. أصبحت أسعار المنتجات وفق السعر الجديد، وعدد المسودات المحدّثة: {$drafts}. الفواتير النهائية تحتفظ بسعرها.",
             201,
         );
     }

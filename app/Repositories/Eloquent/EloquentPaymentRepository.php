@@ -10,6 +10,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Support\Amount;
+use App\Support\BusinessTime;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -106,8 +107,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('customer_id', $v))
             ->when($filters['received_by'] ?? null, fn ($q, $v) => $q->where('received_by', $v))
             ->when($filters['method'] ?? null, fn ($q, $v) => $q->where('method', $v))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('paid_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('paid_at', '<=', $v))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'paid_at', $filters))
             ->when(isset($filters['voided']), fn ($q) => $filters['voided'] ? $q->whereNotNull('voided_at') : $q->whereNull('voided_at'))
             ->latest('paid_at')
             ->latest('id')
@@ -126,6 +126,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
 
     public function customerAccount(int $customerId): array
     {
+        $today = BusinessTime::today();
         $inv = DB::table('invoices')
             ->where('customer_id', $customerId)
             ->where('status', InvoiceStatus::Final->value)
@@ -137,8 +138,8 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 COALESCE(SUM(paid_syp), 0) AS paid_syp,
                 COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS debt_usd,
                 COALESCE(SUM(CASE WHEN payment_status <> 'paid' THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS debt_syp,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < '{$today}' THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
+                COALESCE(SUM(CASE WHEN payment_status <> 'paid' AND due_date IS NOT NULL AND due_date < '{$today}' THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
                 COUNT(CASE WHEN payment_status <> 'paid' THEN 1 END) AS open_invoices
             ")
             ->first();
@@ -170,6 +171,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
 
     public function debtSummary(array $filters): array
     {
+        $today = BusinessTime::today();
         $r = DB::table('invoices')
             ->where('status', InvoiceStatus::Final->value)
             ->whereNull('deleted_at')
@@ -181,9 +183,9 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 COUNT(DISTINCT customer_id) AS debtors,
                 COALESCE(SUM(adjusted_total_usd - paid_usd), 0) AS debt_usd,
                 COALESCE(SUM(adjusted_total_syp - paid_syp), 0) AS debt_syp,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
-                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) AS overdue_invoices
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < '{$today}' THEN adjusted_total_usd - paid_usd ELSE 0 END), 0) AS overdue_usd,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < '{$today}' THEN adjusted_total_syp - paid_syp ELSE 0 END), 0) AS overdue_syp,
+                COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < '{$today}' THEN 1 ELSE 0 END), 0) AS overdue_invoices
             ")
             ->first();
 
@@ -200,6 +202,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
 
     public function debtors(array $filters, string $sort, int $perPage): LengthAwarePaginator
     {
+        $today = BusinessTime::today();
         return DB::table('invoices')
             ->join('customers', 'customers.id', '=', 'invoices.customer_id')
             ->where('invoices.status', InvoiceStatus::Final->value)
@@ -213,7 +216,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
                 COUNT(*) AS open_invoices,
                 SUM(invoices.adjusted_total_usd - invoices.paid_usd) AS debt_usd,
                 SUM(invoices.adjusted_total_syp - invoices.paid_syp) AS debt_syp,
-                SUM(CASE WHEN invoices.due_date IS NOT NULL AND invoices.due_date < CURRENT_DATE THEN invoices.adjusted_total_usd - invoices.paid_usd ELSE 0 END) AS overdue_usd,
+                SUM(CASE WHEN invoices.due_date IS NOT NULL AND invoices.due_date < '{$today}' THEN invoices.adjusted_total_usd - invoices.paid_usd ELSE 0 END) AS overdue_usd,
                 MIN(COALESCE(invoices.finalized_at, invoices.created_at)) AS oldest_invoice_at
             ")
             ->groupBy('invoices.customer_id', 'customers.name', 'customers.phone')
@@ -274,7 +277,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         }
 
         $byDay = $base->clone()
-            ->selectRaw('DATE(paid_at) AS day, COUNT(*) AS payments_count, COALESCE(SUM(amount_usd), 0) AS amount_usd')
+            ->selectRaw(BusinessTime::sqlDate('paid_at', DB::getDriverName()).' AS day, COUNT(*) AS payments_count, COALESCE(SUM(amount_usd), 0) AS amount_usd')
             ->groupBy('day')
             ->orderBy('day')
             ->get()
@@ -298,8 +301,7 @@ class EloquentPaymentRepository implements PaymentRepositoryInterface
         $query
             ->when($filters['customer_id'] ?? null, fn ($q, $v) => $q->where('invoices.customer_id', $v))
             ->when($filters['seller_id'] ?? null, fn ($q, $v) => $q->where('invoices.seller_id', $v))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('invoices.finalized_at', '<=', $v));
+            ->tap(fn ($q) => BusinessTime::filter($q, 'invoices.finalized_at', $filters));
     }
 
     private function openInvoicesQuery(int $customerId): Builder

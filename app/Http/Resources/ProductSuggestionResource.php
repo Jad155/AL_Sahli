@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
 use App\Support\LinePrice;
+use App\Support\PriceName;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -32,15 +33,18 @@ class ProductSuggestionResource extends JsonResource
             'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
             'category_key' => $this->mainCategoryKey(),
+            ...$this->mainCategoryInfo(), // main_category_id, first_price_label, second_price_label
             'image_url' => app(ImageUploader::class)->url($this->image_path),
             'price' => [
                 'tier' => $tier->value,
-                'tier_label' => $tier->label(),
+                'tier_label' => PriceName::ofProduct($this->resource, $tier),
             ] + LinePrice::json($price),
             'price_currency' => $this->price_currency->value,
             'price_missing' => $price === null,
             'min_price' => $lowest === null ? null : LinePrice::json($lowest),
-            'stock_quantity' => $this->stock_quantity,
+            'units' => ProductUnitResource::ofProduct($this->resource),
+            'stock_quantity' => $this->stock_quantity, // بالوحدة الأساسية
+            'stock_breakdown' => $this->resource->stockBreakdown(),
             'is_low_stock' => $this->isLowStock(),
             'is_active' => $this->is_active,
         ];

@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\V1\PurchaseInvoiceController;
 use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\ReturnController;
 use App\Http\Controllers\Api\V1\StockController;
+use App\Http\Controllers\Api\V1\UnitController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -36,6 +37,9 @@ Route::prefix('v1')->group(function () {
         // الفئات والتصنيفات (تصفح)
         Route::get('categories', [CategoryController::class, 'index']);
         Route::get('categories/{category}', [CategoryController::class, 'show']);
+
+        // وحدات القياس (قطعة، علبة...)
+        Route::get('units', [UnitController::class, 'index']);
 
         Route::get('products', [ProductController::class, 'index']);
         // بحث فوري أثناء الكتابة (خفيف وسريع، أقصى 30 نتيجة)
@@ -102,6 +106,8 @@ Route::prefix('v1')->group(function () {
         Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
 
         Route::post('products', [ProductController::class, 'store']);
+        // عدد المنتجات "بحاجة لإكمال" لكل سبب
+        Route::get('products/needs-completion/counts', [ProductController::class, 'needsCompletionCounts']);
         Route::put('products/{product}', [ProductController::class, 'update']);
         // للسوبر أدمن بس، ولازم يكونوا قبل products/{product}
         Route::middleware('role:super_admin')->group(function () {
@@ -163,6 +169,10 @@ Route::prefix('v1')->group(function () {
         // PUT = كل الحقول، PATCH = بس يلي بدك تغيّرو (مثلاً is_active)
         Route::apiResource('users', UserController::class)->except('destroy');
         Route::put('users/{user}/password', [UserController::class, 'resetPassword']);
+
+        // قائمة الوحدات العامة: ما في حذف، التعطيل بـ is_active = false
+        Route::post('units', [UnitController::class, 'store']);
+        Route::patch('units/{unit}', [UnitController::class, 'update']);
 
         Route::post('payments/{payment}/void', [PaymentController::class, 'void']);
 

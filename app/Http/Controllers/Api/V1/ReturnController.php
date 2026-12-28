@@ -48,7 +48,7 @@ class ReturnController extends Controller
 
         return ApiResponse::success(
             InvoiceReturnResource::make($return),
-            "تم تسجيل المرتجع {$return->return_number} وإعادة الكمية للمخزون.",
+            "تم تسجيل المرتجع {$return->return_number} وإعادة الكمية إلى المخزون.",
             201,
         );
     }
@@ -72,7 +72,7 @@ class ReturnController extends Controller
                 $data, "تم إرجاع {$outcome->quantity} من «{$outcome->match->product->name}» ({$outcome->return->return_number}).", 201
             ),
             ReturnScanStatus::NeedsConfirmation => ApiResponse::success(
-                $data, 'لم نتأكد من الصنف، اختر البند الصحيح من candidate_items ثم أرسله إلى /returns.'
+                $data, 'لم نتأكد من الصنف، اختر البند الصحيح من المرشحين.'
             ),
             ReturnScanStatus::NotFound => throw new BusinessException('لم يتم التعرف على أي صنف من أصناف هذه الفاتورة في الصورة.', ErrorCode::PRODUCT_NOT_FOUND, 404),
         };

@@ -49,6 +49,7 @@ final class ApiResponse
         'AiScan' => 'عملية المسح غير موجودة.',
         'Category' => 'الفئة غير موجودة.',
         'PurchaseInvoice' => 'فاتورة الشراء غير موجودة.',
+        'Unit' => 'الوحدة غير موجودة.',
         'ProductImage' => 'الصورة غير موجودة.',
     ];
 

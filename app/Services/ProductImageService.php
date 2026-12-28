@@ -26,7 +26,7 @@ class ProductImageService
         if ($current + $added > self::MAX) {
             throw BusinessException::rule(
                 ErrorCode::TOO_MANY_IMAGES, 'images',
-                'المنتج بيقبل '.self::MAX.' صور كحد أقصى.'
+                'الحد الأقصى لصور المنتج هو '.self::MAX.' صور.'
             );
         }
     }
@@ -75,7 +75,7 @@ class ProductImageService
             if ($order !== null) {
                 $ids = $images->keys()->sort()->values()->all();
                 if (collect($order)->sort()->values()->all() !== $ids) {
-                    throw BusinessException::rule(ErrorCode::VALIDATION_FAILED, 'order', 'لازم تبعت أرقام كل صور المنتج بالترتيب الجديد.');
+                    throw BusinessException::rule(ErrorCode::VALIDATION_FAILED, 'order', 'أرسل أرقام جميع صور المنتج بالترتيب الجديد.');
                 }
                 foreach ($order as $position => $id) {
                     $images[$id]->update(['sort_order' => $position]);

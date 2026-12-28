@@ -11,5 +11,6 @@ final readonly class InvoiceItemData
         public int $quantity,
         public ?float $adjustedUnitPrice = null,
         public ?PriceTier $priceTier = null,
+        public ?int $productUnitId = null,
     ) {}
 }

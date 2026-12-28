@@ -72,13 +72,13 @@ class StockImportService
         try {
             $rows = XlsxReader::rows($path);
         } catch (RuntimeException) {
-            throw BusinessException::rule(ErrorCode::IMPORT_FILE_INVALID, 'file', 'ما قدرنا نقرا الملف. احفظه من إكسل بصيغة .xlsx وجرّب مرة تانية.');
+            throw BusinessException::rule(ErrorCode::IMPORT_FILE_INVALID, 'file', 'تعذّرت قراءة الملف. احفظه من إكسل بصيغة .xlsx وحاول مجدداً.');
         }
 
         $missing = array_diff(self::COLUMNS, array_keys(reset($rows) ?: []));
         if ($missing !== []) {
             throw BusinessException::rule(
-                ErrorCode::IMPORT_FILE_INVALID, 'file', $rows === [] ? 'الملف فاضي.' : 'أعمدة ناقصة بالملف: '.implode('، ', $missing)
+                ErrorCode::IMPORT_FILE_INVALID, 'file', $rows === [] ? 'الملف فارغ.' : 'أعمدة ناقصة في الملف: '.implode('، ', $missing)
             );
         }
 
@@ -99,12 +99,12 @@ class StockImportService
             $cost = $row['cost'];
 
             $error = match (true) {
-                $code === null => ['product_code', 'رمز المنتج فاضي.'],
+                $code === null => ['product_code', 'رمز المنتج فارغ.'],
                 isset($seen[$code]) => ['product_code', "الرمز مكرر (السطر {$seen[$code]})."],
-                $product === null => ['product_code', 'ما في منتج بهالرمز.'],
-                $quantity !== null && ! $this->isQuantity($quantity) => ['quantity', "الكمية «{$quantity}» لازم تكون رقم صحيح من صفر وطالع."],
-                $cost !== null && ! (is_numeric($cost) && $cost >= 0 && $cost <= self::MAX_COST) => ['cost', "التكلفة «{$cost}» لازم تكون رقم من صفر وطالع."],
-                Currency::tryFrom($currency) === null => ['cost_currency', 'عملة التكلفة لازم تكون USD أو SYP.'],
+                $product === null => ['product_code', 'لا يوجد منتج بهذا الرمز.'],
+                $quantity !== null && ! $this->isQuantity($quantity) => ['quantity', "الكمية «{$quantity}» يجب أن تكون عدداً صحيحاً لا يقل عن صفر."],
+                $cost !== null && ! (is_numeric($cost) && $cost >= 0 && $cost <= self::MAX_COST) => ['cost', "التكلفة «{$cost}» يجب أن تكون رقماً لا يقل عن صفر."],
+                Currency::tryFrom($currency) === null => ['cost_currency', 'عملة التكلفة يجب أن تكون USD أو SYP.'],
                 default => null,
             };
             $seen[$code ?? ''] ??= $line;
@@ -170,6 +170,6 @@ class StockImportService
             $fields["rows.{$error['row']}.{$error['column']}"] = [$error['message']];
         }
 
-        throw new BusinessException('في '.count($errors).' سطر غلط بالملف وما انحفظ شي. صلّحهم وجرّب مرة تانية.', ErrorCode::IMPORT_HAS_ERRORS, 422, $fields);
+        throw new BusinessException('عدد الأسطر غير الصحيحة في الملف: '.count($errors).'. لم يُحفظ أي تغيير، صحّح الأخطاء ثم حاول مجدداً.', ErrorCode::IMPORT_HAS_ERRORS, 422, $fields);
     }
 }

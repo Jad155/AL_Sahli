@@ -8,6 +8,8 @@ use App\Models\InvoiceAudit;
 use App\Models\InvoiceItem;
 use App\Models\PaymentAllocation;
 use App\Support\Amount;
+use App\Support\BusinessTime;
+use App\Support\MoneyText;
 use App\Support\UsdAmount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -35,7 +37,7 @@ class InvoiceResource extends JsonResource
         $due = $this->due();
 
         $windowDays = (int) config('returns.window_days');
-        $deadline = $this->finalized_at?->copy()->addDays($windowDays)->endOfDay();
+        $deadline = $this->finalized_at?->copy()->setTimezone(BusinessTime::timezone())->addDays($windowDays)->endOfDay()->utc();
 
         return [
             'id' => $this->id,
@@ -68,15 +70,11 @@ class InvoiceResource extends JsonResource
                 'status_label' => $this->payment_status->label(),
                 'paid' => $amount($paid),
                 'due' => $amount($due),
-                // "دفع 100 من 200"
-                'summary' => sprintf(
-                    'دفع %s من %s $ (%s من %s ل.س)',
-                    $this->num($paid->usd), $this->num($total->usd), $this->num($paid->syp), $this->num($total->syp)
-                ),
+                'summary' => MoneyText::paidOf($paid->usd, $total->usd, $paid->syp, $total->syp),
                 'due_date' => $this->due_date?->toDateString(),
                 'is_overdue' => $this->due_date !== null
                     && ! $due->isSettled()
-                    && $this->due_date->lt(today()),
+                    && $this->due_date->toDateString() < BusinessTime::today(),
             ],
             'returns' => [
                 'window_days' => $windowDays,
@@ -105,9 +103,15 @@ class InvoiceResource extends JsonResource
                     'id' => $item->id,
                     'product_id' => $item->product_id,
                     'product_name' => $item->product_name,
-                    'quantity' => $item->quantity,
+                    'product_unit_id' => $item->product_unit_id, // null = منتج بلا وحدات
+                    'quantity' => $item->quantity, // بوحدة السطر
+                    ...$item->unitFields(), // unit_name, unit_factor, base_quantity
                     'price_tier' => $item->price_tier->value,
                     'category_key' => $item->product?->mainCategoryKey(), // مفتاح الفئة الرئيسية
+                    'main_category_id' => $item->product?->mainCategoryInfo()['main_category_id'],
+                    // أسماء السعرين: الفئات الجديدة مفتاحها null
+                    'first_price_label' => $item->product?->mainCategoryInfo()['first_price_label'],
+                    'second_price_label' => $item->product?->mainCategoryInfo()['second_price_label'],
                     'returned_quantity' => (int) $item->returned_quantity,
                     'returnable_quantity' => $item->quantity - (int) $item->returned_quantity,
                     'real_unit_price' => $showReal ? $money($item->real_unit_price_usd, $item->real_unit_price_syp) : null,
@@ -145,10 +149,5 @@ class InvoiceResource extends JsonResource
             'finalized_at' => $this->finalized_at?->toIso8601String(),
             'created_at' => $this->created_at->toIso8601String(),
         ];
-    }
-
-    private function num(float $value): string
-    {
-        return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.');
     }
 }

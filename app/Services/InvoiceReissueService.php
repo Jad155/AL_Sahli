@@ -46,7 +46,7 @@ class InvoiceReissueService
 
         if ($available <= 0) {
             throw BusinessException::rule(
-                ErrorCode::RETURN_QUANTITY_EXCEEDED, 'item', "«{$item->product_name}» راجع كلو من قبل."
+                ErrorCode::RETURN_QUANTITY_EXCEEDED, 'item', "«{$item->displayName()}» أُرجع بالكامل مسبقاً."
             );
         }
 
@@ -78,13 +78,13 @@ class InvoiceReissueService
 
             if ((int) $invoice->items()->sum('returned_quantity') === 0) {
                 throw BusinessException::rule(
-                    ErrorCode::NOTHING_TO_REISSUE, 'invoice', 'ما في ولا عنصر مرتجع من هي الفاتورة. رجّع عنصر أولاً أو ابعت items.'
+                    ErrorCode::NOTHING_TO_REISSUE, 'invoice', 'لا توجد أصناف مرتجعة من هذه الفاتورة. سجّل صنفاً مرتجعاً أولاً.'
                 );
             }
 
             if ($data->settlement === ReturnSettlement::StoreCredit && $invoice->customer_id === null) {
                 throw BusinessException::rule(
-                    ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد بدو فاتورة مربوطة بزبون. استخدم refund.'
+                    ErrorCode::CUSTOMER_REQUIRED, 'settlement', 'الرصيد يتطلب فاتورة مرتبطة بزبون. اختر إعادة المبلغ إلى الزبون.'
                 );
             }
 
@@ -100,14 +100,14 @@ class InvoiceReissueService
             $this->assertFinal($invoice);
 
             if ($invoice->customer_id === null) {
-                throw BusinessException::rule(ErrorCode::CUSTOMER_REQUIRED, 'invoice', 'هي الفاتورة مو مربوطة بزبون.');
+                throw BusinessException::rule(ErrorCode::CUSTOMER_REQUIRED, 'invoice', 'هذه الفاتورة غير مرتبطة بزبون.');
             }
 
             $due = $invoice->due();
 
             if ($due->isSettled()) {
                 throw BusinessException::rule(
-                    ErrorCode::ALREADY_PAID, 'invoice', 'هي الفاتورة مدفوعة بالكامل، ما عليها دين.'
+                    ErrorCode::ALREADY_PAID, 'invoice', 'هذه الفاتورة مدفوعة بالكامل ولا دين عليها.'
                 );
             }
 
@@ -192,7 +192,7 @@ class InvoiceReissueService
             'price_tier' => $old->price_tier,
             'exchange_rate' => $rate,
             'status' => InvoiceStatus::Final,
-            'notes' => trim(($old->notes ? $old->notes.' | ' : '')."بدل الفاتورة {$old->invoice_number} ({$reason->label()})"),
+            'notes' => trim(($old->notes ? $old->notes.' | ' : '')."بدلاً من الفاتورة {$old->invoice_number} ({$reason->label()})"),
             // تاريخ البيع الأصلي (مدة الإرجاع والتقارير ما بتتغير)
             'finalized_at' => $old->finalized_at,
             'due_date' => $old->due_date,
@@ -207,7 +207,7 @@ class InvoiceReissueService
             $this->invoices->createItem($new, [
                 'quantity' => $qty,
             ] + $item->only([
-                'product_id', 'product_name', 'price_tier', 'cost_price_usd',
+                'product_id', 'product_name', 'product_unit_id', 'unit_name', 'unit_factor', 'price_tier', 'cost_price_usd',
                 'real_unit_price_usd', 'real_unit_price_syp', 'adjusted_unit_price_usd', 'adjusted_unit_price_syp',
             ]));
 
@@ -257,12 +257,12 @@ class InvoiceReissueService
     {
         if ($invoice->status === InvoiceStatus::Replaced) {
             throw BusinessException::rule(
-                ErrorCode::INVOICE_REPLACED, 'invoice', 'هي الفاتورة انلغت وطلعت بدالها فاتورة جديدة.'
+                ErrorCode::INVOICE_REPLACED, 'invoice', 'أُلغيت هذه الفاتورة وصدرت بدلاً منها فاتورة جديدة.'
             );
         }
 
         if ($invoice->status !== InvoiceStatus::Final) {
-            throw BusinessException::rule(ErrorCode::INVOICE_NOT_FINAL, 'invoice', 'هالعملية بس للفواتير النهائية.');
+            throw BusinessException::rule(ErrorCode::INVOICE_NOT_FINAL, 'invoice', 'هذه العملية متاحة للفواتير النهائية فقط.');
         }
     }
 }

@@ -29,7 +29,8 @@ final readonly class LinePrice
     {
         return self::listPrice($product, $tier, $rate) ?? throw BusinessException::rule(
             ErrorCode::PRICE_MISSING, 'price_tier',
-            "المنتج «{$product->name}» ما إلو {$tier->label()}، فما فيك تبيعو فيه. بيعو بالسعر الموجود أو خلي السوبر أدمن يحدد الناقص."
+            'المنتج «'.$product->name.'» ليس له '.PriceName::ofProduct($product, $tier)
+                .'. اختر السعر الآخر إن وُجد، أو اطلب من المدير العام تحديد هذا السعر.'
         );
     }
 
@@ -63,6 +64,15 @@ final readonly class LinePrice
             MoneyRounding::usd(MoneyRounding::times($this->usd, $left)),
             self::roundSyp(MoneyRounding::times($this->syp, $left), $product),
         );
+    }
+
+    /** السعر مسموح؟ أقل سعر بالضبط مسموح. بدون عملة: يكفي يكون مقبول بعملة وحدة (فرق التقريب بينهم) */
+    public function isAllowed(?self $lowest, ?Currency $currency = null): bool
+    {
+        return $lowest === null || array_filter(
+            $currency === null ? Currency::cases() : [$currency],
+            fn (Currency $c) => $this->in($c) >= $lowest->in($c),
+        ) !== [];
     }
 
     private static function roundSyp(float $amount, ?Product $product): float
@@ -112,16 +122,28 @@ final readonly class LinePrice
      */
     public static function atNewRate(InvoiceItem $item, float $rate): array
     {
-        if ($item->product?->price_currency === Currency::Syp) {
-            return self::typed((float) $item->real_unit_price_syp, Currency::Syp, $rate, $item->product)->real()
-                + self::typed((float) $item->adjusted_unit_price_syp, Currency::Syp, $rate, $item->product)->adjusted();
+        $product = $item->pricedProduct();
+
+        if ($product?->price_currency === Currency::Syp) {
+            return self::typed((float) $item->real_unit_price_syp, Currency::Syp, $rate, $product)->real()
+                + self::typed((float) $item->adjusted_unit_price_syp, Currency::Syp, $rate, $product)->adjusted();
         }
 
         $real = self::fromUsd((float) $item->real_unit_price_usd, $rate);
-        $list = $item->product === null ? null : self::listPrice($item->product, $item->price_tier, $rate);
+        $list = $product === null ? null : self::listPrice($product, $item->price_tier, $rate);
         $real = $list?->usd === $real->usd ? $list : $real;
 
         $adjusted = self::isListPrice($item) ? $real : self::fromUsd((float) $item->adjusted_unit_price_usd, $rate);
+
+        // سعر كان مسموح ما بينزل تحت أقل سعر بس لأن التقريب اختلف مع السعر الجديد
+        if ($product !== null) {
+            $lowestBefore = self::ofLine($item)->lowest($product, $item->price_tier);
+            $lowest = $real->lowest($product, $item->price_tier);
+
+            if ($lowest !== null && self::ofLine($item, adjusted: true)->isAllowed($lowestBefore) && ! $adjusted->isAllowed($lowest)) {
+                $adjusted = $lowest;
+            }
+        }
 
         return $real->real() + $adjusted->adjusted();
     }

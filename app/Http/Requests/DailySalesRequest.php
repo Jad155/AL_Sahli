@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\BusinessTime;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -17,9 +18,9 @@ class DailySalesRequest extends FormRequest
         return ['date' => ['nullable', 'date']];
     }
 
-    /** الافتراضي: اليوم */
+    /** أول لحظة من اليوم بتوقيت دمشق (محوّلة لـ UTC). الافتراضي: اليوم */
     public function day(): CarbonInterface
     {
-        return $this->date('date') ?? now();
+        return BusinessTime::startOfDay($this->validated('date'));
     }
 }

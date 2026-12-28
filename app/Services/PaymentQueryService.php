@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Support\Amount;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
 use App\Support\MoneyRounding;
 use App\Support\UsdAmount;
 use App\Contracts\Repositories\PaymentRepositoryInterface;
@@ -99,7 +100,7 @@ class PaymentQueryService
             'invoice_number' => $invoice->invoice_number,
             'finalized_at' => $invoice->finalized_at?->toIso8601String(),
             'due_date' => $invoice->due_date?->toDateString(),
-            'is_overdue' => $invoice->due_date !== null && $invoice->due_date->lt(today()),
+            'is_overdue' => $invoice->due_date !== null && $invoice->due_date->toDateString() < BusinessTime::today(),
             'payment_status' => $invoice->payment_status->value,
             'payment_status_label' => $invoice->payment_status->label(),
             'total' => $money($invoice->total()),

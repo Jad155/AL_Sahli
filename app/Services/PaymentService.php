@@ -18,6 +18,7 @@ use App\Models\PaymentAllocation;
 use App\Support\Amount;
 use App\Support\ErrorCode;
 use App\Support\MoneyRounding;
+use App\Support\MoneyText;
 use App\Support\UsdAmount;
 use Illuminate\Database\ConnectionInterface;
 
@@ -44,7 +45,7 @@ class PaymentService
 
             if ($invoice->returns()->where('deferred', true)->exists()) {
                 throw BusinessException::rule(
-                    ErrorCode::DEFERRED_RETURN_PENDING, 'invoice', 'في عناصر مرتجعة من هي الفاتورة لسا ما طلعتلها فاتورة جديدة، طلّع الفاتورة الجديدة أولاً.'
+                    ErrorCode::DEFERRED_RETURN_PENDING, 'invoice', 'توجد أصناف مرتجعة من هذه الفاتورة لم تصدر لها فاتورة جديدة بعد. أصدر الفاتورة الجديدة أولاً.'
                 );
             }
 
@@ -55,11 +56,7 @@ class PaymentService
                 throw BusinessException::rule(
                     ErrorCode::AMOUNT_EXCEEDS_DUE,
                     'amount',
-                    sprintf(
-                    'المبلغ أكبر من المتبقي على الفاتورة (%s $ = %s ل.س).',
-                    number_format($due->usd, 2),
-                    number_format($due->syp)
-                )
+                    'المبلغ أكبر من المتبقي على الفاتورة: '.MoneyText::both($due->usd, $due->syp).'.',
                 );
             }
 
@@ -197,10 +194,10 @@ class PaymentService
         $due = $invoice->due();
 
         if ($due->isSettled()) {
-            throw BusinessException::rule(ErrorCode::ALREADY_PAID, 'payment_status', 'الفاتورة مدفوعة بالكامل أصلاً.');
+            throw BusinessException::rule(ErrorCode::ALREADY_PAID, 'payment_status', 'الفاتورة مدفوعة بالكامل مسبقاً.');
         }
 
-        $this->payInvoice($invoice, new PaymentData($this->fullAmount($due, $currency), $currency, $method, $note ?? 'تسديد كامل الباقي', $userId));
+        $this->payInvoice($invoice, new PaymentData($this->fullAmount($due, $currency), $currency, $method, $note ?? 'تسديد كامل المبلغ المتبقي', $userId));
 
         return $invoice->refresh();
     }
@@ -219,7 +216,7 @@ class PaymentService
             // دين بلا زبون = ما حدا مطالب فيه
             if ($invoice->customer_id === null) {
                 throw BusinessException::rule(
-                    ErrorCode::CUSTOMER_REQUIRED, 'customer_id', 'اربط الفاتورة بزبون قبل ما ترجّعها دين.'
+                    ErrorCode::CUSTOMER_REQUIRED, 'customer_id', 'اربط الفاتورة بزبون قبل تحويلها إلى دين.'
                 );
             }
 
@@ -227,7 +224,7 @@ class PaymentService
 
             if ($allocations->isEmpty()) {
                 throw BusinessException::rule(
-                    ErrorCode::NO_PAYMENTS, 'payment_status', 'ما في دفعات على هالفاتورة، هي أصلاً دين.'
+                    ErrorCode::NO_PAYMENTS, 'payment_status', 'لا توجد دفعات على هذه الفاتورة، وهي دين بالفعل.'
                 );
             }
 
@@ -239,7 +236,7 @@ class PaymentService
 
                 if (! $onlyThisInvoice || ! $fullyAllocated) {
                     throw BusinessException::rule(
-                        ErrorCode::PAYMENT_SHARED, 'payment_status', "الدفعة رقم {$payment->id} موزّعة على فواتير تانية أو رصيد للزبون، أبطلها من قائمة الدفعات (سوبر أدمن)."
+                        ErrorCode::PAYMENT_SHARED, 'payment_status', "الدفعة رقم {$payment->id} موزّعة على فواتير أخرى أو رصيد للزبون. يبطلها المدير العام من قائمة الدفعات."
                     );
                 }
             }

@@ -18,5 +18,6 @@ final readonly class AddInvoiceItemData
         public StockSource $stockSource = StockSource::Invoice,
         public ?PriceTier $priceTier = null, // null = فئة الفاتورة (الافتراضي: الأول)
         public ?string $reason = null, // سبب التعديل على فاتورة نهائية
+        public ?int $productUnitId = null, // null = وحدة الباركود، وإلا الوحدة الأساسية
     ) {}
 }

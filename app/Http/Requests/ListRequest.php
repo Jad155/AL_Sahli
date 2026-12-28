@@ -38,7 +38,12 @@ class ListRequest extends FormRequest
             'category_id' => $id,
             'category_key' => ['nullable', 'string', 'max:50'],
             'status' => ['nullable', Rule::enum(InvoiceStatus::class)],
-            'payment_status' => ['nullable', Rule::enum(PaymentStatus::class)],
+            // قيمة وحدة أو أكتر مفصولين بفاصلة: unpaid,partial = كل يلي عليها دين
+            'payment_status' => ['nullable', 'string', function (string $attribute, mixed $value, \Closure $fail) {
+                if (array_diff(explode(',', (string) $value), array_column(PaymentStatus::cases(), 'value')) !== []) {
+                    $fail('validation.in')->translate();
+                }
+            }],
             'method' => ['nullable', Rule::enum(PaymentMethod::class)],
             'type' => ['nullable', Rule::enum(StockMovementType::class)],
             'price_tier' => ['nullable', Rule::enum(PriceTier::class)],

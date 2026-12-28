@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Contracts\Repositories\ProductRepositoryInterface;
 use App\DTOs\ProductData;
+use App\DTOs\ScannedProduct;
 use App\DTOs\StockChangeData;
+use App\Enums\CompletionReason;
 use App\Enums\StockMovementType;
 use App\Enums\StockSource;
+use App\Enums\UserRole;
 use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\ConnectionInterface;
@@ -24,6 +27,7 @@ class ProductService
         private readonly ProductImageService $images,
         private readonly CurrencyConverter $converter,
         private readonly ConnectionInterface $db,
+        private readonly ProductUnitService $units,
     ) {}
 
     public function list(array $filters, int $perPage): LengthAwarePaginator
@@ -32,6 +36,12 @@ class ProductService
         $filters = $this->categories->resolve($filters);
 
         return $this->products->paginate($filters, $perPage);
+    }
+
+    /** @return array<string, int> all = عندو سبب واحد عالأقل (المنتج ممكن ينعد بأكتر من سبب) */
+    public function needsCompletionCounts(array $filters, UserRole $role): array
+    {
+        return $this->products->needsCompletionCounts($this->categories->resolve($filters), CompletionReason::visibleTo($role));
     }
 
     /** بحث فوري خفيف (أثناء الكتابة) بدون عدّ صفحات */
@@ -44,13 +54,22 @@ class ProductService
 
     public function show(Product $product): Product
     {
-        return $product->load(['category.parent', 'images']);
+        return $product->load(['category.parent', 'images', 'units.unit']);
     }
 
-    public function findByBarcode(string $barcode): Product
+    /** باركود المنتج أو وحدة من وحداته، وإلا رمز المنتج */
+    public function findByBarcode(string $barcode): ScannedProduct
     {
-        return ($this->products->findByBarcode($barcode) ?? $this->products->findByCode($barcode))?->load(['category.parent', 'images'])
-            ?? throw (new ModelNotFoundException)->setModel(Product::class);
+        $scanned = $this->products->findByBarcode($barcode);
+
+        if ($scanned === null) {
+            $product = $this->products->findByCode($barcode) ?? throw (new ModelNotFoundException)->setModel(Product::class);
+            $scanned = new ScannedProduct($product, $product->baseUnit());
+        }
+
+        $this->show($scanned->product);
+
+        return $scanned;
     }
 
     public function create(ProductData $data, int $userId): Product
@@ -59,6 +78,7 @@ class ProductService
 
         return $this->withUploads($data, function (?string $primary, array $added) use ($data, $userId) {
             $product = $this->products->create($data->toAttributes($this->converter->rate()) + ['stock_quantity' => 0]);
+            $this->saveUnits($product, $data);
             $this->images->attach($product, $primary, $added);
 
             if ($data->initialStock > 0) {
@@ -84,9 +104,17 @@ class ProductService
         return $this->withUploads($data, function (?string $primary, array $added) use ($data, $product) {
             $product = $this->products->findForUpdate($product->id);
             $product = $this->products->update($product, $data->toAttributes($this->converter->rate(), $product));
+            $this->saveUnits($product, $data);
 
             return [$product, $this->images->attach($product, $primary, $added)];
         });
+    }
+
+    private function saveUnits(Product $product, ProductData $data): void
+    {
+        if ($data->units !== null) {
+            $this->units->sync($product->refresh(), $data->units, $data->priceCurrency, $this->converter->rate());
+        }
     }
 
     /**

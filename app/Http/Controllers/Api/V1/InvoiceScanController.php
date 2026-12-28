@@ -35,13 +35,14 @@ class InvoiceScanController extends Controller
             $request->currency(),
             $request->user()->id,
             $request->priceTier(),
+            $request->productUnitId(),
         );
 
         $data = ScanOutcomeResource::make($outcome);
 
         return match ($outcome->status) {
             AiScanStatus::AutoAdded => ApiResponse::success(
-                $data, "تمت إضافة «{$outcome->product->name}» للفاتورة وخصم {$outcome->quantity} من المخزون.", 201
+                $data, "تمت إضافة «{$outcome->product->name}» إلى الفاتورة وخصم {$outcome->baseQuantity} من المخزون.", 201
             ),
             AiScanStatus::NeedsConfirmation => ApiResponse::success(
                 $data, 'لم نتأكد من الصنف، اختر الصنف الصحيح من المرشحين ثم أكّد.'
@@ -59,8 +60,9 @@ class InvoiceScanController extends Controller
             $request->validated('quantity') !== null ? (int) $request->validated('quantity') : null,
             $request->user()->id,
             PriceTier::tryFrom((string) $request->validated('price_tier')),
+            $request->validated('product_unit_id') !== null ? (int) $request->validated('product_unit_id') : null,
         );
 
-        return ApiResponse::success(InvoiceResource::make($invoice), 'تم تأكيد الصنف وإضافته للفاتورة.', 201);
+        return ApiResponse::success(InvoiceResource::make($invoice), 'تم تأكيد الصنف وإضافته إلى الفاتورة.', 201);
     }
 }

@@ -2,11 +2,13 @@
 
 namespace App\Http\Resources;
 
+use App\DTOs\ScannedProduct;
 use App\Enums\PriceTier;
 use App\Models\ProductImage;
 use App\Services\CurrencyConverter;
 use App\Services\ImageUploader;
 use App\Support\LinePrice;
+use App\Support\PriceName;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -19,6 +21,17 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class ProductResource extends JsonResource
 {
+    private ?ScannedProduct $scanned = null;
+
+    /** جواب الباركود: المنتج ومعه matched_unit */
+    public static function scanned(ScannedProduct $scanned): self
+    {
+        $resource = new self($scanned->product);
+        $resource->scanned = $scanned;
+
+        return $resource;
+    }
+
     public function toArray(Request $request): array
     {
         $rate = app(CurrencyConverter::class)->rate();
@@ -52,6 +65,7 @@ class ProductResource extends JsonResource
                 'is_primary' => $image->path === $this->image_path,
             ])->values(),
             'category_key' => $this->mainCategoryKey(), // مفتاح الفئة الرئيسية
+            ...$this->mainCategoryInfo(), // main_category_id, first_price_label, second_price_label
             'category' => $this->whenLoaded('category', fn () => $this->category ? [
                 'id' => $this->category->id,
                 'key' => $this->category->key,
@@ -71,9 +85,12 @@ class ProductResource extends JsonResource
             'min_prices' => $minPrices, // أقل سعر بيع للأدمن والوركر، null = بلا حد
             'price' => $this->when($tier !== null, fn () => [
                 'tier' => $tier->value,
-                'tier_label' => $tier->label(),
+                'tier_label' => PriceName::ofProduct($this->resource, $tier),
             ] + $prices[$tier->value]),
-            'stock_quantity' => $this->stock_quantity,
+            'units' => ProductUnitResource::ofProduct($this->resource), // فاضية = منتج بلا وحدات
+            'matched_unit' => $this->when($this->scanned !== null, fn () => ProductUnitResource::matched($this->resource, $this->scanned->unit)),
+            'stock_quantity' => $this->stock_quantity, // بالوحدة الأساسية
+            'stock_breakdown' => $this->resource->stockBreakdown(),
             'min_stock_alert' => $this->min_stock_alert,
             'is_low_stock' => $this->isLowStock(),
             'is_active' => $this->is_active,

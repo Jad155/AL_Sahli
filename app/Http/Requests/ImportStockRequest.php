@@ -24,9 +24,9 @@ class ImportStockRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'type.in' => 'نوع الاستيراد لازم يكون stock.',
-            'file.required' => 'اختار ملف إكسل (.xlsx).',
-            'file.extensions' => 'الملف لازم يكون إكسل (.xlsx).',
+            'type.in' => 'نوع الاستيراد يجب أن يكون stock.',
+            'file.required' => 'اختر ملف إكسل (.xlsx).',
+            'file.extensions' => 'الملف يجب أن يكون بصيغة إكسل (.xlsx).',
             'file.max' => 'حجم الملف يجب ألا يتجاوز 5 ميغابايت.',
         ];
     }

@@ -210,7 +210,7 @@ class ProductPricingTest extends ApiTestCase
 
         $r = $this->postJson("/api/v1/invoices/{$draft}/items", ['product_id' => $product->id]);
         $this->assertEnvelope($r, false, 422, 'price_missing');
-        $this->assertStringContainsString('السعر الأول', $r->json('message'));
+        $this->assertStringContainsString('ليس له سعر الطبيب', $r->json('message'));
         $this->assertSame(100, $product->fresh()->stock_quantity);
 
         // السعر الثاني موجود

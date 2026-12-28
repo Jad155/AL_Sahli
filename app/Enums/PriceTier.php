@@ -11,11 +11,12 @@ enum PriceTier: string
     case First = 'first';
     case Second = 'second';
 
+    /** اسم عام (فاتورة أو زبون بلا منتج محدد). بالرسائل عن منتج استعمل App\Support\PriceName */
     public function label(): string
     {
         return match ($this) {
-            self::First => 'السعر الأول',
-            self::Second => 'السعر الثاني',
+            self::First => 'سعر 1',
+            self::Second => 'سعر 2',
         };
     }
 

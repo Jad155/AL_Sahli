@@ -19,6 +19,7 @@ class ScanInvoiceItemRequest extends FormRequest
         return [
             'image' => ['required_without:barcode', 'nullable', 'file', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
             'barcode' => ['required_without:image', 'nullable', 'string', 'max:64'],
+            'product_unit_id' => ['nullable', 'integer'], // من units المنتج، والافتراضي الوحدة الأساسية (أو وحدة الباركود)
             'quantity' => ['nullable', 'integer', 'min:1'],
             'adjusted_unit_price' => ['nullable', 'numeric', 'min:0'],
             'currency' => ['nullable', Rule::enum(Currency::class)],
@@ -47,6 +48,11 @@ class ScanInvoiceItemRequest extends FormRequest
     public function quantity(): int
     {
         return (int) ($this->validated('quantity') ?? 1);
+    }
+
+    public function productUnitId(): ?int
+    {
+        return $this->validated('product_unit_id') !== null ? (int) $this->validated('product_unit_id') : null;
     }
 
     public function adjustedPrice(): ?float

@@ -26,7 +26,7 @@ class EnsureInvoiceEditable
             && $invoice->status !== InvoiceStatus::Draft
             && ! (bool) $user?->role->canEditFinalInvoices()) {
             throw new BusinessException(
-                'تعديل الفاتورة بعد إنهائها للسوبر أدمن بس.',
+                'تعديل الفاتورة بعد إنهائها متاح للمدير العام فقط.',
                 ErrorCode::INVOICE_EDIT_FORBIDDEN,
                 403,
             );

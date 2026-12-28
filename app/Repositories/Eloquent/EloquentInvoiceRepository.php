@@ -9,6 +9,8 @@ use App\Enums\PaymentStatus;
 use App\Models\Invoice;
 use App\Models\InvoiceAudit;
 use App\Models\InvoiceItem;
+use App\Models\ProductUnit;
+use App\Support\BusinessTime;
 use App\Support\CategoryScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use App\Support\Amount;
@@ -41,15 +43,14 @@ class EloquentInvoiceRepository implements InvoiceRepositoryInterface
             ->when(($filters['status'] ?? null) === InvoiceStatus::Draft->value, fn ($q) => $q->where(
                 fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now())
             ))
-            ->when($filters['payment_status'] ?? null, fn ($q, $v) => $q->where('payment_status', $v))
+            ->when($filters['payment_status'] ?? null, fn ($q, $v) => $q->whereIn('payment_status', explode(',', $v)))
             ->when($filters['category_ids'] ?? null, fn ($q, $ids) => $q->whereHas('items', fn ($i) => CategoryScope::products($i, $ids)))
             ->when($filters['overdue'] ?? null, fn ($q) => $q
                 ->where('status', 'final')
                 ->where('payment_status', '!=', PaymentStatus::Paid->value)
                 ->whereNotNull('due_date')
-                ->whereDate('due_date', '<', today()))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+                ->whereDate('due_date', '<', BusinessTime::today()))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'created_at', $filters))
             ->latest('id')
             ->paginate($perPage);
     }
@@ -64,7 +65,7 @@ class EloquentInvoiceRepository implements InvoiceRepositoryInterface
         $invoice = Invoice::create($attributes + ['invoice_number' => 'TMP-'.Str::uuid()]);
 
         $invoice->update([
-            'invoice_number' => sprintf('INV-%s-%05d', now()->format('Ym'), $invoice->id),
+            'invoice_number' => sprintf('INV-%s-%05d', BusinessTime::now()->format('Ym'), $invoice->id),
         ]);
 
         return $invoice;
@@ -87,9 +88,13 @@ class EloquentInvoiceRepository implements InvoiceRepositoryInterface
         return $invoice->items()->create($attributes);
     }
 
-    public function findItemByProduct(Invoice $invoice, int $productId): ?InvoiceItem
+    public function findItemByProduct(Invoice $invoice, int $productId, ?ProductUnit $unit): ?InvoiceItem
     {
-        return $invoice->items()->where('product_id', $productId)->first();
+        $factor = $unit->factor ?? 1;
+
+        return $invoice->items()->where('product_id', $productId)->where('unit_factor', $factor)
+            ->when($factor > 1, fn ($q) => $q->where('product_unit_id', $unit->id))
+            ->first();
     }
 
     public function updateItem(InvoiceItem $item, array $attributes): InvoiceItem
@@ -138,7 +143,7 @@ class EloquentInvoiceRepository implements InvoiceRepositoryInterface
             ->update(['exchange_rate' => $rate]);
 
         // أسعار الليرة على سطور المسودات (ومجاميعها) بالسعر الجديد
-        Invoice::query()->where('status', InvoiceStatus::Draft->value)->with('items.product')->each(function (Invoice $invoice) use ($rate) {
+        Invoice::query()->where('status', InvoiceStatus::Draft->value)->with(['items.product', 'items.productUnit.unit'])->each(function (Invoice $invoice) use ($rate) {
             $real = $adjusted = Amount::zero();
 
             foreach ($invoice->items as $item) {

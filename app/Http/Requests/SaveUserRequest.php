@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\DTOs\UserData;
 use App\Enums\UserRole;
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -35,7 +36,7 @@ class SaveUserRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user?->id)],
-            'password' => [$user ? 'nullable' : 'required', 'string', 'min:8'],
+            'password' => [$user ? 'nullable' : 'required', 'string', 'min:8', Rule::notIn([User::DEFAULT_PASSWORD])],
             'role' => ['required', Rule::enum(UserRole::class)],
             'phone' => ['nullable', 'string', 'max:30'],
             'is_active' => [$user ? 'required' : 'nullable', 'boolean'],
@@ -47,6 +48,7 @@ class SaveUserRequest extends FormRequest
         return [
             'email.unique' => 'هذا البريد مستخدم لحساب آخر.',
             'password.min' => 'كلمة المرور يجب ألا تقل عن 8 أحرف.',
+            'password.not_in' => 'كلمة المرور هذه غير آمنة، اختر كلمة أخرى.',
             'role.Illuminate\Validation\Rules\Enum' => 'الدور غير صالح.',
         ];
     }

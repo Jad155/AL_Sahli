@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\BusinessException;
 use App\Contracts\Repositories\AiScanRepositoryInterface;
 use App\DTOs\AddInvoiceItemData;
+use App\DTOs\ProductMatch;
 use App\DTOs\ScanOutcome;
 use App\Enums\AiScanStatus;
 use App\Enums\Currency;
@@ -37,6 +38,7 @@ class AiScanService
         Currency $currency,
         int $userId,
         ?PriceTier $priceTier = null,
+        ?int $productUnitId = null,
     ): ScanOutcome {
         $this->invoices->ensureEditable($invoice);
 
@@ -53,11 +55,12 @@ class AiScanService
                 actorId: $userId,
                 stockSource: StockSource::Invoice,
                 priceTier: $priceTier,
+                productUnitId: $productUnitId ?? $match->unit?->id,
             ));
 
             return new ScanOutcome(
                 AiScanStatus::AutoAdded, null, $match->product, collect(), $invoice,
-                $match->method, 1.0, $quantity,
+                $match->method, 1.0, $quantity, $this->baseQuantity($match, $productUnitId, $quantity),
             );
         }
 
@@ -86,6 +89,7 @@ class AiScanService
                     actorId: $userId,
                     stockSource: StockSource::Ai,
                     priceTier: $priceTier,
+                    productUnitId: $productUnitId ?? $match->unit?->id,
                 ));
             }
         } catch (Throwable $e) {
@@ -115,12 +119,20 @@ class AiScanService
 
         return new ScanOutcome(
             $status, $scan, $match->product, $candidates, $autoAdd ? $invoice : null,
-            $match->method, $match->confidence, $quantity,
+            $match->method, $match->confidence, $quantity, $this->baseQuantity($match, $productUnitId, $quantity),
         );
     }
 
+    /** كم نقص من المخزون (بالوحدة الأساسية) */
+    private function baseQuantity(ProductMatch $match, ?int $productUnitId, int $quantity): int
+    {
+        $unit = $productUnitId === null ? $match->unit : $match->product?->units->firstWhere('id', $productUnitId);
+
+        return $quantity * ($unit->factor ?? 1);
+    }
+
     /** تأكيد المستخدم لمرشح من نتيجة مسح لم تُضَف تلقائياً */
-    public function confirm(Invoice $invoice, AiScan $scan, int $productId, ?int $quantity, int $userId, ?PriceTier $priceTier = null): Invoice
+    public function confirm(Invoice $invoice, AiScan $scan, int $productId, ?int $quantity, int $userId, ?PriceTier $priceTier = null, ?int $productUnitId = null): Invoice
     {
         abort_unless((int) $scan->invoice_id === (int) $invoice->id, 404, 'عملية المسح لا تتبع هذه الفاتورة.');
 
@@ -139,6 +151,7 @@ class AiScanService
             actorId: $userId,
             stockSource: StockSource::Ai,
             priceTier: $priceTier,
+            productUnitId: $productUnitId,
         ));
 
         $this->scans->update($scan, ['status' => AiScanStatus::Confirmed, 'product_id' => $productId]);

@@ -30,6 +30,8 @@ class ReturnScanOutcomeResource extends JsonResource
                 'invoice_item_id' => $item->id,
                 'product_id' => $item->product_id,
                 'product_name' => $item->product_name,
+                'unit_name' => $item->unit_name,
+                'unit_factor' => $item->unit_factor,
                 'sold_quantity' => $item->quantity,
                 'returnable_quantity' => $item->quantity - (int) $item->returned_quantity,
             ])->values()->all(),

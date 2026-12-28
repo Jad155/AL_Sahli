@@ -19,5 +19,6 @@ final readonly class ScanOutcome
         public string $method = ProductMatch::METHOD_IMAGE,
         public float $confidence = 0.0,
         public int $quantity = 1,
+        public int $baseQuantity = 1, // بالوحدة الأساسية
     ) {}
 }

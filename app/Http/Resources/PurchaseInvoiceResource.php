@@ -33,7 +33,7 @@ class PurchaseInvoiceResource extends JsonResource
             'currency' => $this->currency->value,
             'exchange_rate' => $rate,
             'items_count' => $this->items_count,
-            'total_quantity' => $this->total_quantity,
+            'total_quantity' => $this->total_quantity, // بالوحدة الأساسية
             'total' => $this->when($showCost, fn () => ['usd' => UsdAmount::of($this->total_usd), 'syp' => (float) $this->total_syp]),
             'notes' => $this->notes,
             'user' => $this->whenLoaded('user', fn () => $this->user ? ['id' => $this->user->id, 'name' => $this->user->name] : null),
@@ -46,7 +46,9 @@ class PurchaseInvoiceResource extends JsonResource
                 'product_name' => $item->product_name,
                 'product_code' => $item->relationLoaded('product') ? $item->product?->product_code : null,
                 'barcode' => $item->relationLoaded('product') ? $item->product?->barcode : null,
-                'quantity' => $item->quantity,
+                'product_unit_id' => $item->product_unit_id,
+                'quantity' => $item->quantity, // بوحدة السطر، و unit_cost للوحدة نفسها
+                ...$item->unitFields(),
                 'stock_quantity_now' => $item->relationLoaded('product') ? $item->product?->stock_quantity : null,
                 'unit_cost' => $this->when($showCost, fn () => $item->unit_cost_usd === null ? null : [
                     'usd' => UsdAmount::of($item->unit_cost_usd),

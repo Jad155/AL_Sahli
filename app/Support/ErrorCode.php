@@ -60,6 +60,13 @@ final class ErrorCode
     public const IMPORT_FILE_INVALID = 'import_file_invalid';  // ملف إكسل معطوب أو ناقصه أعمدة
     public const IMPORT_HAS_ERRORS = 'import_has_errors';      // في أسطر غلط وما انحفظ شي
 
+    // وحدات القياس (422)
+    public const BASE_UNIT_LOCKED = 'base_unit_locked';               // المخزون معدود بالوحدة الأساسية الحالية
+    public const UNIT_DRAFT_ONLY = 'unit_draft_only';                 // وحدة السطر بتتبدل بالمسودة بس
+    public const UNIT_ALREADY_IN_INVOICE = 'unit_already_in_invoice'; // في سطر تاني بنفس المنتج والوحدة
+    public const UNIT_CHANGED = 'unit_changed';                       // معامل الوحدة تغيّر بعد ما انضاف السطر
+    public const RETURN_LINE_AMBIGUOUS = 'return_line_ambiguous';     // أكتر من سطر لنفس المنتج: لازم invoice_item_id
+
     // أخطاء HTTP عامة
     public const BAD_REQUEST = 'bad_request';                  // 400
     public const METHOD_NOT_ALLOWED = 'method_not_allowed';    // 405

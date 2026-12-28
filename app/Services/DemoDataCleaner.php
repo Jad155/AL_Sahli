@@ -67,7 +67,7 @@ class DemoDataCleaner
         foreach (['invoices' => Invoice::class, 'customers' => Customer::class, 'products' => Product::class] as $key => $model) {
             $unknown = array_diff($ids[$key], $model::withTrashed()->whereIn('id', $ids[$key])->pluck('id')->all());
             if ($unknown !== []) {
-                throw new RuntimeException("أرقام مو موجودة بـ {$key}: ".implode('، ', $unknown));
+                throw new RuntimeException("أرقام غير موجودة في {$key}: ".implode('، ', $unknown));
             }
         }
 

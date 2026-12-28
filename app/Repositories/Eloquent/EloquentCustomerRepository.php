@@ -6,6 +6,7 @@ use App\Contracts\Repositories\CustomerRepositoryInterface;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Customer;
+use App\Support\BusinessTime;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class EloquentCustomerRepository implements CustomerRepositoryInterface
@@ -22,8 +23,7 @@ class EloquentCustomerRepository implements CustomerRepositoryInterface
             ->when(isset($filters['has_debt']), fn ($q) => $q->whereHas('invoices', fn ($i) => $i
                 ->where('status', InvoiceStatus::Final->value)
                 ->where('payment_status', '!=', PaymentStatus::Paid->value), $filters['has_debt'] ? '>=' : '<'))
-            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+            ->tap(fn ($q) => BusinessTime::filter($q, 'created_at', $filters))
             ->orderBy('name')
             ->paginate($perPage);
     }

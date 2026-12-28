@@ -163,7 +163,7 @@ class ReportsAndFiltersTest extends ApiTestCase
         foreach ([$dental, $human] as $p) {
             $this->postJson('/api/v1/purchases', ['items' => [['product_id' => $p->id, 'quantity' => 1, 'unit_cost' => 1]]])->assertCreated();
         }
-        $today = now()->toDateString();
+        $today = \App\Support\BusinessTime::today();
         $admin = $this->admin()->id;
 
         $this->getJson("/api/v1/purchases?category_key=dental&date_from={$today}")->assertOk()->assertJsonCount(1, 'data.items');
