@@ -31,4 +31,6 @@ chown -R www-data:www-data storage bootstrap/cache
 # Runs as www-data so the log files stay writable for Apache, and restarts if it ever stops.
 (while true; do su -s /bin/sh www-data -c "/usr/local/bin/php artisan schedule:work" || true; sleep 5; done) &
 
+rm -f /etc/apache2/mods-enabled/mpm_event.* /etc/apache2/mods-enabled/mpm_worker.*
+a2enmod mpm_prefork
 exec apache2-foreground
