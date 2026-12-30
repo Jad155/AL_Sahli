@@ -9,6 +9,7 @@ use App\Models\ExchangeRate;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Support\ProductPrices;
+use App\Support\RecognitionTexts;
 use App\Support\SearchNormalizer;
 use App\Support\XlsxReader;
 use Illuminate\Database\ConnectionInterface;
@@ -20,6 +21,7 @@ use RuntimeException;
  * - منتج جديد: بينضاف بكميته صفر وبلا تكلفة (مو موجودين بالملف، بينعبّوا من products/import?type=stock أو فاتورة شراء).
  * - المسعّر بالليرة بالملف بينحفظ بالليرة متل ما هو (price_currency = syp).
  * - منتج موجود: بيتحدّث اسمه وأسعاره بس. الفئة والباركود والوصف والصور والمخزون ما بينلمسوا (بيتعدّلوا من اللوحة).
+ * - عمود recognition_texts اختياري (النصوص مفصولة بـ " | ")، والخانة الفاضية ما بتغيّر الموجود.
  * - بلا سعر أول أو تاني: بينضاف موقوف (is_active = false) حتى ما ينباع بصفر.
  * كله أو ولا شي: أي غلط بالملف بيوقف الاستيراد كامل.
  */
@@ -79,6 +81,7 @@ class ProductImportService
             $currency = Currency::from(strtolower($row['price_currency']));
             $result['syp'] += $row['price_currency'] === 'SYP' ? 1 : 0;
             $product = $existing->get($row['product_code']);
+            $texts = RecognitionTexts::fromCell($row['recognition_texts'] ?? null);
 
             if ($product?->trashed()) {
                 $result['deleted'][] = $label; // انحذف من اللوحة: ما منرجّعه
@@ -93,6 +96,9 @@ class ProductImportService
             if ($product !== null) {
                 $wasUnpriced = $product->missingPrices() !== [];
                 $product->fill(['name' => $row['name']] + ProductPrices::columns($product, $currency, $currency, $prices, $rate));
+                if ($texts !== []) {
+                    $product->recognition_texts = $texts;
+                }
                 if ($priced && $wasUnpriced) {
                     $product->is_active = true; // كان موقوف لأن سعره ناقص
                 }
@@ -108,9 +114,10 @@ class ProductImportService
                 'barcode' => $row['barcode'],
                 'category_id' => $categories[$row['main_category_key']][$row['subcategory'] ?? ''],
                 'description' => $row['unit'] === null ? null : "الوحدة: {$row['unit']}",
+                'recognition_texts' => $texts === [] ? null : json_encode($texts, JSON_UNESCAPED_UNICODE),
                 'is_active' => $priced,
                 // insert ما بيمر على Product::saving
-                'search_text' => SearchNormalizer::forIndex($row['name'], $row['product_code'], $row['barcode'], null),
+                'search_text' => SearchNormalizer::forIndex($row['name'], $row['product_code'], $row['barcode'], null, ...$texts),
                 'created_at' => now(),
                 'updated_at' => now(),
             ] + ProductPrices::columns(null, $currency, $currency, $prices, $rate);
@@ -201,6 +208,10 @@ class ProductImportService
 
             if (! in_array($row['price_currency'], ['USD', 'SYP'], true)) {
                 $errors[] = "السطر {$line}: price_currency يجب أن تكون USD أو SYP";
+            }
+
+            if (($error = RecognitionTexts::cellError(RecognitionTexts::fromCell($row['recognition_texts'] ?? null))) !== null) {
+                $errors[] = "السطر {$line}: {$error}";
             }
 
             foreach (['first_price_usd', 'second_price_usd', 'first_price_syp', 'second_price_syp'] as $column) {

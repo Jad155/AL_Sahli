@@ -47,6 +47,8 @@ Route::prefix('v1')->group(function () {
         Route::get('products/barcode/{barcode}', [ProductController::class, 'byBarcode']);
         // البحث عن منتج بالصورة أو الباركود (بدون تغيير المخزون)
         Route::post('products/identify', [ProductController::class, 'identify'])->middleware('throttle:30,1');
+        // ملف إكسل (أدمن وسوبر أدمن). لازم يكون قبل products/{product}
+        Route::get('products/export', [ProductController::class, 'export'])->middleware(['role:super_admin,admin', 'throttle:20,1']);
         Route::get('products/{product}', [ProductController::class, 'show']);
 
         // مبيعات اليوم: السوبر أدمن والأدمن بيشوفوا كل البياعين، والوركر مبيعاته بس

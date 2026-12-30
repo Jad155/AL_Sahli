@@ -32,6 +32,7 @@ class ProductSuggestionResource extends JsonResource
             'product_code' => $this->product_code,
             'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
+            'recognition_texts' => $this->recognition_texts ?? [], // للتعرّف من الصورة بس، مو للعرض على الفواتير
             'category_key' => $this->mainCategoryKey(),
             ...$this->mainCategoryInfo(), // main_category_id, first_price_label, second_price_label
             'image_url' => app(ImageUploader::class)->url($this->image_path),

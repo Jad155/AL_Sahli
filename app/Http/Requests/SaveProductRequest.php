@@ -11,6 +11,8 @@ use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Models\Unit;
 use App\Support\PriceName;
+use App\Support\RecognitionTexts;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
@@ -50,6 +52,11 @@ class SaveProductRequest extends FormRequest
             fn (string $field) => ! $this->has($field),
             ARRAY_FILTER_USE_KEY,
         ));
+
+        // التنضيف قبل الفحص حتى ينعدّ الطول صح
+        if (is_array($texts = $this->input('recognition_texts'))) {
+            $this->merge(['recognition_texts' => array_map(fn ($text) => is_string($text) ? RecognitionTexts::clean($text) : $text, $texts)]);
+        }
     }
 
     private function baseUnitInput(): array
@@ -105,8 +112,22 @@ class SaveProductRequest extends FormRequest
             'units.*.sort_order' => ['nullable', 'integer', 'min:0', 'max:1000'],
         ];
 
+        // القائمة كاملة. ما انبعتت = بتضل متل ما هي (حتى بـ PUT)، [] أو null = بلا نصوص. المكرر بينشال بـ toDto
+        $textRules = [
+            'recognition_texts' => ['sometimes', 'bail', 'nullable', 'array', 'list', function (string $attribute, array $texts, Closure $fail) {
+                if (array_filter($texts, is_string(...)) === $texts && ($error = RecognitionTexts::countError($texts)) !== null) {
+                    $fail($error);
+                }
+            }],
+            'recognition_texts.*' => ['bail', 'required', 'string', function (string $attribute, string $text, Closure $fail) {
+                if (($error = RecognitionTexts::textError($text)) !== null) {
+                    $fail($error);
+                }
+            }],
+        ];
+
         // PATCH: كل حقل لحالو
-        return ($this->isMethod('patch') ? array_map(fn (array $rule) => ['sometimes', ...$rule], $rules) : $rules) + $unitRules;
+        return ($this->isMethod('patch') ? array_map(fn (array $rule) => ['sometimes', ...$rule], $rules) : $rules) + $unitRules + $textRules;
     }
 
     public function after(): array
@@ -230,6 +251,7 @@ class SaveProductRequest extends FormRequest
             'units.max' => 'للمنتج 3 وحدات كحد أقصى: الأساسية ووحدتان.',
             'units.*.unit_id.distinct' => 'لا يمكن تكرار الوحدة نفسها.',
             'units.*.factor.distinct' => 'لا يمكن أن يكون لوحدتين المعامل نفسه.',
+            'recognition_texts.*.required' => 'نص التعرّف لا يمكن أن يكون فارغاً.',
             'category_id.exists' => 'الفئة غير موجودة.',
             'cost_price.required' => 'سعر التكلفة مطلوب.',
             'first_price.required' => "{$first} مطلوب.",
@@ -248,6 +270,8 @@ class SaveProductRequest extends FormRequest
         [$first, $second] = $this->priceNames();
 
         return [
+            'recognition_texts' => 'نصوص التعرّف',
+            'recognition_texts.*' => 'نص التعرّف',
             'first_price' => $first,
             'second_price' => $second,
             'units.*.first_price' => $first,
@@ -313,6 +337,7 @@ class SaveProductRequest extends FormRequest
             images: array_values($this->file('images') ?? []),
             only: $this->sentColumns(),
             units: $this->units(),
+            recognitionTexts: RecognitionTexts::unique($this->validated('recognition_texts') ?? []),
         );
     }
 }

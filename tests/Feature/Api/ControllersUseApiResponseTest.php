@@ -13,6 +13,9 @@ use Tests\TestCase;
  */
 class ControllersUseApiResponseTest extends TestCase
 {
+    /** بترجّع ملف (ApiResponse::xlsx) مو JSON */
+    private const FILE_ACTIONS = ['ProductController@export'];
+
     public function test_no_raw_json_responses_in_api_controllers(): void
     {
         $forbidden = [
@@ -49,7 +52,7 @@ class ControllersUseApiResponseTest extends TestCase
             [$class, $method] = explode('@', $route->getAction('controller'));
             $type = (new ReflectionMethod($class, $method))->getReturnType()?->getName();
 
-            if ($type !== JsonResponse::class) {
+            if ($type !== JsonResponse::class && ! in_array(class_basename($class)."@{$method}", self::FILE_ACTIONS, true)) {
                 $bad[] = class_basename($class)."@{$method} => ".($type ?? 'بدون نوع');
             }
         }

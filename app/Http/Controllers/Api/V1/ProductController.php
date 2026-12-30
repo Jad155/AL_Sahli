@@ -20,8 +20,10 @@ use App\Services\ProductLookupService;
 use App\Services\ProductService;
 use App\Services\StockImportService;
 use App\Support\ApiResponse;
+use App\Support\BusinessTime;
 use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 
 class ProductController extends Controller
 {
@@ -95,7 +97,12 @@ class ProductController extends Controller
 
     public function update(SaveProductRequest $request, Product $product): JsonResponse
     {
-        return ApiResponse::success(ProductResource::make($this->service->update($product, $request->toDto())), ApiResponse::MSG_UPDATED);
+        $product = $this->service->update($product, $request->toDto());
+
+        // التعديل محفوظ بكل الأحوال، والتنبيه بس إذا انبعتت النصوص
+        return ApiResponse::success(ProductResource::make($product)->resolve($request) + [
+            'warnings' => $request->has('recognition_texts') ? $this->service->recognitionTextWarnings($product) : [],
+        ], ApiResponse::MSG_UPDATED);
     }
 
     /** نقل منتجات كتير لفئة وحدة */
@@ -111,13 +118,19 @@ class ProductController extends Controller
         ], ApiResponse::MSG_UPDATED);
     }
 
-    /** استيراد الكميات والتكلفة من إكسل. بدون dry_run=0 بيرجّع معاينة بس */
+    /** ملف إكسل بكل المنتجات ونصوص التعرّف. بيرجع من products/import بعد التعديل */
+    public function export(): Response
+    {
+        return ApiResponse::xlsx($this->service->export(), 'products-'.BusinessTime::today().'.xlsx');
+    }
+
+    /** استيراد الكميات والتكلفة ونصوص التعرّف من إكسل. بدون dry_run=0 بيرجّع معاينة بس */
     public function import(ImportStockRequest $request, StockImportService $importer): JsonResponse
     {
         $file = $request->file('file');
         $result = $importer->import($file->getRealPath(), $file->getClientOriginalName(), $request->isDryRun(), $request->user()->id);
 
-        return ApiResponse::success($result, $result['dry_run'] ? 'هذه معاينة فقط، ولم يُحفظ أي تغيير.' : 'تم استيراد الكميات والتكلفة.');
+        return ApiResponse::success($result, $result['dry_run'] ? 'هذه معاينة فقط، ولم يُحفظ أي تغيير.' : 'تم استيراد الملف.');
     }
 
     public function destroy(Product $product): JsonResponse

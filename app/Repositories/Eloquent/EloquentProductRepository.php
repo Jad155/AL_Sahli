@@ -8,6 +8,7 @@ use App\DTOs\ScannedProduct;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Support\ProductSearchQuery;
+use App\Support\RecognitionTexts;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -16,7 +17,7 @@ class EloquentProductRepository implements ProductRepositoryInterface
 {
     /** أعمدة خفيفة لنتائج البحث الفوري (بدون الوصف ونص البحث) */
     private const SUGGESTION_COLUMNS = [
-        'id', 'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'image_path',
+        'id', 'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'recognition_texts', 'image_path',
         'cost_price_usd', 'first_price_usd', 'second_price_usd',
         'price_currency', 'first_price_syp', 'second_price_syp', 'first_max_discount_percent', 'second_max_discount_percent',
         'stock_quantity', 'min_stock_alert', 'is_active', 'created_at',
@@ -38,6 +39,32 @@ class EloquentProductRepository implements ProductRepositoryInterface
             ->orderBy('id')
             ->limit($limit)
             ->get();
+    }
+
+    public function sharingRecognitionTexts(array $texts, int $exceptId): array
+    {
+        $shared = array_fill_keys(array_map(RecognitionTexts::key(...), $texts), []);
+
+        // المقارنة هون مو بالـ SQL: مقارنة JSON بـ MySQL بتفرّق بين الحروف الكبيرة والصغيرة
+        $products = Product::query()->toBase()->where('is_active', true)->whereNotNull('recognition_texts')
+            ->where('id', '!=', $exceptId)->orderBy('name')->orderBy('id')
+            ->get(['id', 'name', 'product_code', 'recognition_texts']);
+
+        foreach ($products as $product) {
+            foreach (json_decode($product->recognition_texts, true) ?? [] as $text) {
+                if (isset($shared[$key = RecognitionTexts::key($text)])) {
+                    $shared[$key][] = ['id' => (int) $product->id, 'name' => $product->name, 'product_code' => $product->product_code];
+                }
+            }
+        }
+
+        return $shared;
+    }
+
+    public function forExport(): iterable
+    {
+        return Product::query()->select(['id', 'product_code', 'name', 'manufacturer', 'barcode', 'recognition_texts'])
+            ->orderBy('name')->orderBy('id')->get();
     }
 
     public function activeCount(): int

@@ -33,6 +33,7 @@ final readonly class ProductData
         public array $images = [],       // صور إضافية (UploadedFile[])
         public ?array $only = null,       // بالتعديل: الأعمدة يلي بتتغير بس
         public ?array $units = null,      // list<ProductUnitData>: null = ما انبعتت (بتضل)، فاضية = بلا وحدات
+        public array $recognitionTexts = [], // نضيفة (RecognitionTexts)
     ) {}
 
     /** @param  Product|null  $product  المنتج الحالي بالتعديل */
@@ -50,6 +51,7 @@ final readonly class ProductData
             'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
             'description' => $this->description,
+            'recognition_texts' => $this->recognitionTexts ?: null,
             'cost_price' => $this->costPrice,
             'first_max_discount_percent' => $this->firstMaxDiscountPercent,
             'second_max_discount_percent' => $this->secondMaxDiscountPercent,

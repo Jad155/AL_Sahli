@@ -9,6 +9,7 @@ use App\Enums\StockSource;
 use App\Exceptions\BusinessException;
 use App\Models\Product;
 use App\Support\ErrorCode;
+use App\Support\RecognitionTexts;
 use App\Support\XlsxReader;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
@@ -16,6 +17,7 @@ use RuntimeException;
 
 /**
  * استيراد كميات وتكلفة المنتجات من إكسل (أول ورقة): product_code, quantity, cost وعمود cost_currency اختياري (USD أو SYP).
+ * - عمود recognition_texts اختياري (النصوص مفصولة بـ " | ")، وإذا موجود فيه يكون الملف بلا quantity و cost (ملف products/export).
  * - quantity = الكمية يلي بالمستودع هلق (مو زيادة). الفرق عن المخزون الحالي بينحفظ كحركة مخزون type = import.
  * - الخانة الفاضية بتترك القيمة متل ما هي، والتكلفة صفر متل الفاضية.
  * - المعاينة بتعرض التغييرات والأسطر الغلط. الحفظ كله أو ولا شي.
@@ -58,6 +60,7 @@ class StockImportService
                     'rows' => count($rows),
                     'quantity_changed' => count(array_filter($changes, fn (array $c) => $c['quantity_before'] !== $c['quantity_after'])),
                     'cost_changed' => count(array_filter($changes, fn (array $c) => $c['cost_before'] !== $c['cost_after'])),
+                    'recognition_texts_changed' => count(array_filter($changes, $this->textsChanged(...))),
                     'unchanged' => count($rows) - count($changes) - count($errors),
                     'errors_count' => count($errors),
                 ],
@@ -75,14 +78,15 @@ class StockImportService
             throw BusinessException::rule(ErrorCode::IMPORT_FILE_INVALID, 'file', 'تعذّرت قراءة الملف. احفظه من إكسل بصيغة .xlsx وحاول مجدداً.');
         }
 
-        $missing = array_diff(self::COLUMNS, array_keys(reset($rows) ?: []));
+        $columns = array_keys(reset($rows) ?: []);
+        $missing = array_diff(in_array('recognition_texts', $columns, true) ? ['product_code'] : self::COLUMNS, $columns);
         if ($missing !== []) {
             throw BusinessException::rule(
                 ErrorCode::IMPORT_FILE_INVALID, 'file', $rows === [] ? 'الملف فارغ.' : 'أعمدة ناقصة في الملف: '.implode('، ', $missing)
             );
         }
 
-        return $rows;
+        return array_map(fn (array $row) => $row + ['quantity' => null, 'cost' => null], $rows);
     }
 
     /** @return array{list<array>, list<array>} [التغييرات، الأخطاء (خطأ واحد لكل سطر)] */
@@ -97,6 +101,7 @@ class StockImportService
             $currency = strtolower($row['cost_currency'] ?? Currency::Usd->value);
             $quantity = $row['quantity'];
             $cost = $row['cost'];
+            $texts = RecognitionTexts::fromCell($row['recognition_texts'] ?? null);
 
             $error = match (true) {
                 $code === null => ['product_code', 'رمز المنتج فارغ.'],
@@ -105,6 +110,7 @@ class StockImportService
                 $quantity !== null && ! $this->isQuantity($quantity) => ['quantity', "الكمية «{$quantity}» يجب أن تكون عدداً صحيحاً لا يقل عن صفر."],
                 $cost !== null && ! (is_numeric($cost) && $cost >= 0 && $cost <= self::MAX_COST) => ['cost', "التكلفة «{$cost}» يجب أن تكون رقماً لا يقل عن صفر."],
                 Currency::tryFrom($currency) === null => ['cost_currency', 'عملة التكلفة يجب أن تكون USD أو SYP.'],
+                ($textError = RecognitionTexts::cellError($texts)) !== null => ['recognition_texts', $textError],
                 default => null,
             };
             $seen[$code ?? ''] ??= $line;
@@ -128,12 +134,22 @@ class StockImportService
                 'cost_after' => $costUsd > 0 ? $costUsd : $costBefore,
             ];
 
-            if ($change['quantity_before'] !== $change['quantity_after'] || $change['cost_before'] !== $change['cost_after']) {
+            if (array_key_exists('recognition_texts', $row)) {
+                $change['recognition_texts_before'] = $product->recognition_texts ?? [];
+                $change['recognition_texts_after'] = $texts ?: $change['recognition_texts_before'];
+            }
+
+            if ($change['quantity_before'] !== $change['quantity_after'] || $change['cost_before'] !== $change['cost_after'] || $this->textsChanged($change)) {
                 $changes[] = $change;
             }
         }
 
         return [$changes, $errors];
+    }
+
+    private function textsChanged(array $change): bool
+    {
+        return ($change['recognition_texts_before'] ?? []) !== ($change['recognition_texts_after'] ?? []);
     }
 
     private function isQuantity(string $value): bool
@@ -145,6 +161,10 @@ class StockImportService
     {
         if ($change['cost_before'] !== $change['cost_after']) {
             $products[$change['product_code']]->update(['cost_price_usd' => $change['cost_after']]);
+        }
+
+        if ($this->textsChanged($change)) {
+            $products[$change['product_code']]->update(['recognition_texts' => $change['recognition_texts_after']]);
         }
 
         if ($change['quantity_before'] !== $change['quantity_after']) {

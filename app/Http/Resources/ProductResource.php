@@ -56,6 +56,7 @@ class ProductResource extends JsonResource
             'manufacturer' => $this->manufacturer,
             'barcode' => $this->barcode,
             'description' => $this->description,
+            'recognition_texts' => $this->recognition_texts ?? [], // للتعرّف من الصورة بس، مو للعرض على الفواتير
             'image_url' => app(ImageUploader::class)->url($this->image_path),
             // كل الصور بالترتيب (لحد 6)، و image_url هي نفسها الأساسية
             'images' => $this->images->map(fn (ProductImage $image) => [

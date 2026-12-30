@@ -14,6 +14,17 @@ use Illuminate\Database\Seeder;
  */
 class UserSeeder extends Seeder
 {
+    /** accounts:remove-old بيخلّي هالحسابات بس */
+    public const TEAM = [
+        ['name' => 'سليمان',               'email' => 'sulaiman@sahli.test',   'phone' => '0933000011', 'role' => UserRole::Worker],
+        ['name' => 'هادي',                 'email' => 'hadi@sahli.test',       'phone' => '0933000012', 'role' => UserRole::Worker],
+        ['name' => 'عبد',                  'email' => 'abd@sahli.test',        'phone' => '0933000013', 'role' => UserRole::Worker],
+        ['name' => 'حمد',                  'email' => 'hamad@sahli.test',      'phone' => '0933000014', 'role' => UserRole::Worker],
+        ['name' => 'مجد',                  'email' => 'majd@sahli.test',       'phone' => '0933000015', 'role' => UserRole::Worker],
+        ['name' => 'فهد ساحلي (أدمن)',      'email' => 'fahd.admin@sahli.test', 'phone' => '0982629908', 'role' => UserRole::Admin],
+        ['name' => 'فهد ساحلي (سوبر أدمن)', 'email' => 'fahd.super@sahli.test', 'phone' => '0982629908', 'role' => UserRole::SuperAdmin],
+    ];
+
     public function run(): void
     {
         if (app()->environment('testing')) {
@@ -36,17 +47,7 @@ class UserSeeder extends Seeder
             return;
         }
 
-        $users = [
-            ['name' => 'سليمان',               'email' => 'sulaiman@sahli.test',   'phone' => '0933000011', 'role' => UserRole::Worker],
-            ['name' => 'هادي',                 'email' => 'hadi@sahli.test',       'phone' => '0933000012', 'role' => UserRole::Worker],
-            ['name' => 'عبد',                  'email' => 'abd@sahli.test',        'phone' => '0933000013', 'role' => UserRole::Worker],
-            ['name' => 'حمد',                  'email' => 'hamad@sahli.test',      'phone' => '0933000014', 'role' => UserRole::Worker],
-            ['name' => 'مجد',                  'email' => 'majd@sahli.test',       'phone' => '0933000015', 'role' => UserRole::Worker],
-            ['name' => 'فهد ساحلي (أدمن)',      'email' => 'fahd.admin@sahli.test', 'phone' => '0982629908', 'role' => UserRole::Admin],
-            ['name' => 'فهد ساحلي (سوبر أدمن)', 'email' => 'fahd.super@sahli.test', 'phone' => '0982629908', 'role' => UserRole::SuperAdmin],
-        ];
-
-        foreach ($users as $data) {
+        foreach (self::TEAM as $data) {
             $firstName = preg_split('/[.@]/', $data['email'])[0];
 
             $user = User::firstOrCreate(

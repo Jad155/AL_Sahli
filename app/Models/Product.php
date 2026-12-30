@@ -19,7 +19,7 @@ class Product extends Model
     use SoftDeletes;
 
     protected $fillable = [
-        'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'description', 'image_path',
+        'category_id', 'name', 'product_code', 'manufacturer', 'barcode', 'description', 'recognition_texts', 'image_path',
         'cost_price_usd', 'first_price_usd', 'second_price_usd',
         'price_currency', 'first_price_syp', 'second_price_syp',
         'first_max_discount_percent', 'second_max_discount_percent',
@@ -41,7 +41,7 @@ class Product extends Model
                 throw new LogicException('Product::inUnit is a read-only copy.');
             }
 
-            if ($product->isDirty(['name', 'product_code', 'barcode', 'manufacturer']) || $product->search_text === null) {
+            if ($product->isDirty(['name', 'product_code', 'barcode', 'manufacturer', 'recognition_texts']) || $product->search_text === null) {
                 $product->search_text = $product->searchText();
             }
         });
@@ -61,6 +61,7 @@ class Product extends Model
     {
         return [
             'category_id' => 'integer',
+            'recognition_texts' => 'array', // null = ما في. القواعد بـ RecognitionTexts
             'cost_price_usd' => 'decimal:4',
             'first_price_usd' => 'decimal:4',
             'second_price_usd' => 'decimal:4',
@@ -150,12 +151,12 @@ class Product extends Model
         return $parts;
     }
 
-    /** نص البحث فيه باركودات الوحدات كمان */
+    /** نص البحث فيه باركودات الوحدات ونصوص التعرّف كمان */
     private function searchText(): string
     {
         $barcodes = $this->exists ? $this->units()->pluck('barcode')->filter()->all() : [];
 
-        return SearchNormalizer::forIndex($this->name, $this->product_code, $this->barcode, $this->manufacturer, ...$barcodes);
+        return SearchNormalizer::forIndex($this->name, $this->product_code, $this->barcode, $this->manufacturer, ...$barcodes, ...($this->recognition_texts ?? []));
     }
 
     public function refreshSearchText(): void

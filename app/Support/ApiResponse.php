@@ -10,6 +10,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -91,6 +92,15 @@ final class ApiResponse
                 'total' => $paginator->total(),
             ],
         ];
+    }
+
+    /** ملف إكسل للتنزيل: الجواب الوحيد يلي مو JSON (الأخطاء بتضل بالشكل الموحّد) */
+    public static function xlsx(string $contents, string $fileName): Response
+    {
+        return new Response($contents, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => "attachment; filename=\"{$fileName}\"",
+        ]);
     }
 
     /**

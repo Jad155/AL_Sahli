@@ -25,6 +25,17 @@ interface ProductRepositoryInterface
      */
     public function search(string $term, array $filters, int $limit): Collection;
 
+    /**
+     * المنتجات الفعّالة التانية يلي عندها نفس نصوص التعرّف
+     *
+     * @param  list<string>  $texts
+     * @return array<string, list<array{id: int, name: string, product_code: ?string}>> المفتاح RecognitionTexts::key
+     */
+    public function sharingRecognitionTexts(array $texts, int $exceptId): array;
+
+    /** @return iterable<Product> كل المنتجات بأعمدة ملف الإكسل */
+    public function forExport(): iterable;
+
     public function activeCount(): int;
 
     /**

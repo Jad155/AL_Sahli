@@ -119,6 +119,26 @@ class RealProductsTest extends TestCase
         $this->assertSame('9.0000', Product::where('product_code', '10001')->value('first_price_usd'));
     }
 
+    public function test_an_optional_column_brings_the_recognition_texts(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $header = [...self::HEADER, 'recognition_texts'];
+        $row = fn (string $code, ?string $texts) => [$code, "منتج {$code}", null, 'dental', 'أسنان عام', 'USD', 1, 2, null, null, null, $texts];
+        $import = fn (array ...$rows) => $this->artisan('products:import', ['file' => $this->makeXlsx([$header, ...$rows])]);
+
+        $import($row('1', 'Z350 | REF 7018'), $row('2', null))->assertSuccessful();
+        $product = Product::where('product_code', '1')->firstOrFail();
+        $this->assertSame(['Z350', 'REF 7018'], $product->recognition_texts);
+        $this->assertStringContainsString('7018', $product->search_text);
+        $this->assertNull(Product::where('product_code', '2')->firstOrFail()->recognition_texts);
+
+        // الموجود: المعبّى بيتحدّث، والفاضي بيضل متل ما هو
+        $import($row('1', null), $row('2', 'New'))->assertSuccessful();
+        $this->assertSame([['Z350', 'REF 7018'], ['New']], [$product->fresh()->recognition_texts, Product::where('product_code', '2')->firstOrFail()->recognition_texts]);
+
+        $import($row('1', 'x'))->assertFailed();
+    }
+
     public function test_a_bad_file_or_a_dry_run_saves_nothing(): void
     {
         $this->seed(DatabaseSeeder::class);
